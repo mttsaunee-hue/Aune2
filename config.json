@@ -90,7 +90,8 @@
     "candles_1t_til_ai": 24
   },
   "varsel": {
-    "modus": "kun_signal"
+    "modus": "kun_signal",
+    "vis_ai_begrunnelse": true
   },
   "potensielle": {
     "_kommentar": "RISKY-signaler: avvisning/brudd mot trend og tidlig varsel. Halv risiko og egen dagsgrense.",

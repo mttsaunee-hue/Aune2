@@ -40,6 +40,8 @@ STATE_FIL = os.path.join(BASE, "state.json")
 LOGG_FIL = os.path.join(BASE, "signaler.csv")
 RESULTAT_FIL = os.path.join(BASE, "resultater.csv")
 
+NAVN_NIVAA = {"lav": "Lav", "middels": "Middels", "hoy": "Høy"}
+TYPE_NAVN = {"MOT_TREND": "mot trend", "BRUDD_MOT_TREND": "brudd mot trend", "TIDLIG": "tidlig"}
 SIKKERHET_RANG = {"lav": 0, "middels": 1, "hoy": 2, "høy": 2}
 
 
@@ -642,8 +644,13 @@ Du får: oppsettet, 4t-trend, EMA50 på 1t, ATR(1t), nærmeste støtte/motstand 
 tidspunkt, og de siste candles ([tid, open, high, low, close, volum]).
 
 Svar KUN med ett JSON-objekt, uten annen tekst:
-{"beslutning":"ta|hopp","sikkerhet":"lav|middels|hoy","begrunnelse":"maks 2 korte setninger på norsk",\
+{"beslutning":"ta|hopp","sikkerhet":"lav|middels|hoy","risiko":"lav|middels|hoy","begrunnelse":"én kort setning på norsk, under 15 ord",\
 "advarsel":"kort tekst eller tom streng"}
+
+"sikkerhet" er hvor sikker du er på at beslutningen din er riktig. "risiko" er din egen vurdering av hvor \
+risky selve oppsettet er (hvor sannsynlig det er å feile, bli stoppet ut av støy eller snu), uavhengig av \
+størrelsen: lav = rent oppsett med trenden og sterkt nivå, høy = mot trenden, ubekreftet, uryddige candles eller \
+nivået er svakt. Svar alltid med begge.
 
 Si "hopp" når: signalet går mot 4t-trenden, nivået er svakt (få touch), prisen allerede har løpt \
 vekk fra sonen, siste candles er kaotiske eller store utmattelseskandler, målet møter et nytt nivå like \
@@ -724,13 +731,39 @@ def spor_ai(res, inst, op, cfg):
     if beslutning not in ("ta", "hopp"):
         beslutning = "hopp"
     sikkerhet = str(j.get("sikkerhet", "lav")).lower()
+    risiko = str(j.get("risiko", "")).lower()
+    if risiko == "høy":
+        risiko = "hoy"
+    if risiko not in ("lav", "middels", "hoy"):
+        risiko = ""
     return {
         "status": "svar",
         "beslutning": beslutning,
         "sikkerhet": sikkerhet,
+        "risiko": risiko,
         "begrunnelse": str(j.get("begrunnelse", "")).strip(),
         "advarsel": str(j.get("advarsel", "")).strip(),
     }
+
+
+def risikonivaa(res, op, ai_status):
+    """
+    Risikofaktor Lav / Middels / Høy, regnet av koden (poeng, høyere = mer risky):
+      +1 TIDLIG (ikke bekreftet), +2 MOT_TREND eller BRUDD_MOT_TREND (mot 4t-trenden)
+      +1 R:R etter avgifter under 2,5
+      +1 høy volatilitet (ATR 1t over 1,5 % av pris)
+      +1 AI-sikkerhet lav, -1 AI-sikkerhet høy
+    0 eller lavere = Lav, 1 = Middels, 2 eller mer = Høy.
+    """
+    poeng = {"TIDLIG": 1, "MOT_TREND": 2, "BRUDD_MOT_TREND": 2}.get(op["typ"], 0)
+    if op["handel"]["rr_netto"] < 2.5:
+        poeng += 1
+    if res["atr1h"] / res["pris"] * 100 > 1.5:
+        poeng += 1
+    if ai_status.get("status") == "svar":
+        rang = SIKKERHET_RANG.get(ai_status["sikkerhet"], 0)
+        poeng += 1 if rang == 0 else (-1 if rang == 2 else 0)
+    return "Lav" if poeng <= 0 else ("Middels" if poeng == 1 else "Høy")
 
 
 def ai_sier_ta(ai_status, cfg, niva="sterk"):
@@ -760,71 +793,68 @@ def ntfy_send(tittel, melding, prioritet=3, tags=None):
     r.raise_for_status()
 
 
-def bygg_varsel(res, inst, op, ai_status, tving, ta):
+def bygg_varsel(res, inst, op, ai_status, tving, ta, cfg=None):
+    """Kort og ryddig varsel: retning, entry, SL, TP, R:R, størrelse og risiko. AI-tekst er valgfri."""
     h = op["handel"]
-    retn = h["retning"].upper()
-    pre = "[TVUNGET] " if tving else ""
     pot = op.get("niva", "sterk") == "potensiell"
+    pre = ("[TEST] " if tving else "") + ("POTENSIELL " if pot else "")
+    tittel = f'{pre}{h["retning"].upper()} {res["navn"]} {inst["giring"]}x'
     if pot:
-        pre += "POTENSIELL (RISKY) "
-    tittel = f'{pre}{retn} {res["navn"]} ({inst["giring"]}x): {op["beskrivelse"]}'
-    linjer = []
-    if pot:
-        faktor = h.get("risiko_faktor", 1.0) * 100
-        linjer.append(f'RISKY: {op.get("risiko_notat") or "løsere oppsett"}. Risikoen er satt til {faktor:.0f} % av vanlig.')
-    linjer += [
-        f'Entry {fmt(h["entry"])} | Stop {fmt(h["stop"])} ({h["stop_pst"]:.2f} %) | Mål {fmt(h["mal"])}',
-        f'R:R {h["rr_brutto"]:.1f} (etter avgifter {h["rr_netto"]:.1f})',
-        f'Posisjon: {usd(h["ekspo_usd"])} med {inst["giring"]}x giring = margin {usd(h["margin_usd"])}'
-        + (" (tak nådd)" if h["begrenset_av_tak"] else ""),
-        f'Risiko: {usd(h["risiko_usd"])} ({h["risiko_pst_konto"]:.2f} % av konto, '
-        f'{h["dagstap_andel_pst"]:.0f} % av dagstap-grensen) | Mulig gevinst: {usd(h["gevinst_usd"])}',
-        f'4t-trend: {res["trend4t"]["retning"]} | EMA50 1t {fmt(res["ema1h"])} | ATR 1t {fmt(res["atr1h"])}',
+        tittel += " (" + TYPE_NAVN.get(op["typ"], op["typ"].lower()) + ")"
+    if not ta and not tving:
+        tittel += " – ikke anbefalt"
+    linjer = [
+        f'Entry {fmt(h["entry"])}',
+        f'SL {fmt(h["stop"])} (-{h["stop_pst"]:.2f} %)',
+        f'TP {fmt(h["mal"])}',
+        f'R:R {h["rr_netto"]:.1f}',
+        f'Størrelse {usd(h["ekspo_usd"])} ({inst["giring"]}x), margin {usd(h["margin_usd"])}',
+        f'Risiko {usd(h["risiko_usd"])}'
+        + (f' ({h.get("risiko_faktor", 1.0) * 100:.0f} % av vanlig)' if pot else ""),
+        f'Risikofaktor: {op.get("risikofaktor", "?")} (kode)'
+        + (f' | {NAVN_NIVAA[ai_status["risiko"]]} (AI)' if ai_status.get("risiko") else ""),
     ]
-    if h["advarsler"]:
-        linjer.append("Kodens advarsler: " + "; ".join(h["advarsler"]))
-    prioritet, tags = 3, ["bell"]
-    if ai_status["status"] == "ikke_brukt":
-        linjer.append("AI: ikke brukt")
-        prioritet = 4
-    elif ai_status["status"] == "feil":
-        linjer.append("AI: utilgjengelig akkurat nå, vurder selv")
-        prioritet = 4
-    else:
-        ord_ = "TA" if ai_status["beslutning"] == "ta" else "HOPP"
-        sik = "høy" if ai_status["sikkerhet"] in ("hoy", "høy") else ai_status["sikkerhet"]
-        linjer.append(f'AI: {ord_} ({sik}) – {ai_status["begrunnelse"]}')
-        if ai_status["advarsel"]:
-            linjer.append("Advarsel: " + ai_status["advarsel"])
-        if ta:
-            prioritet = 4
-        else:
-            prioritet = 2
-    if ta:
-        tags = ["chart_with_upwards_trend" if h["retning"] == "long" else "chart_with_downwards_trend"]
+    if (cfg or {}).get("varsel", {}).get("vis_ai_begrunnelse", True):
+        if ai_status.get("status") == "svar":
+            if ai_status["beslutning"] == "ta":
+                sik = {"lav": "Lav", "middels": "Middels", "hoy": "Høy", "høy": "Høy"}.get(ai_status["sikkerhet"], "")
+                forste = f"AI-sikkerhet {sik}"
+            else:
+                forste = "AI: Hopp"
+            tekst = ai_status["begrunnelse"].strip()
+            linjer.append(forste + (f" – {tekst}" if tekst else ""))
+        elif ai_status.get("status") == "feil":
+            linjer.append("AI: utilgjengelig, vurder selv")
+    prioritet = 3 if (pot or not ta) else 4
+    if not ta:
+        prioritet = 2
+    tags = ["chart_with_upwards_trend" if h["retning"] == "long" else "chart_with_downwards_trend"]
     if pot:
         prioritet = min(prioritet, 3)  # risky signaler får aldri høyeste prioritet
-        tags = ["warning"] + tags if ta else ["warning"]
+        tags = ["warning"] + tags
     return tittel, "\n".join(linjer), prioritet, tags
 
 
 LOGG_KOLONNER = [
     "tid_utc", "epoch", "instrument", "coin", "retning", "type", "entry", "stop", "mal",
     "rr_netto", "ekspo_usd", "margin_usd", "risiko_usd", "avgift_usd", "ai_beslutning",
-    "ai_sikkerhet", "ai_begrunnelse", "sendt", "niva",
+    "ai_sikkerhet", "ai_begrunnelse", "sendt", "niva", "risikofaktor", "ai_risiko",
 ]
 
 
 def sikre_loggformat():
-    """Eldre signaler.csv (uten niva-kolonne) oppgraderes: gamle rader regnes som 'sterk'."""
+    """Eldre signaler.csv oppgraderes med nye kolonner: gamle rader får niva = sterk og tom risikofaktor."""
     if not os.path.exists(LOGG_FIL):
         return
     with open(LOGG_FIL, newline="", encoding="utf-8") as f:
         rader = list(csv.reader(f))
-    if not rader or "niva" in rader[0]:
+    if not rader:
         return
-    rader[0] = rader[0] + ["niva"]
-    rader[1:] = [r + ["sterk"] for r in rader[1:]]
+    mangler = [k for k in LOGG_KOLONNER if k not in rader[0]]
+    if not mangler:
+        return
+    rader[0] = rader[0] + mangler
+    rader[1:] = [r + ["sterk" if k == "niva" else "" for k in mangler] for r in rader[1:]]
     with open(LOGG_FIL, "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows(rader)
 
@@ -858,6 +888,8 @@ def logg(res, inst, op, ai_status, sendt):
                 str(ai_status.get("begrunnelse", "")).replace("\n", " "),
                 sendt,
                 op.get("niva", "sterk"),
+                op.get("risikofaktor", ""),
+                ai_status.get("risiko", ""),
             ]
         )
 
@@ -964,10 +996,11 @@ def kjor(cfg, torr=False, tving=False, kun=None):
                 ai_status = {"status": "feil"}
 
         ta = ai_sier_ta(ai_status, cfg, niva)
+        op["risikofaktor"] = risikonivaa(res, op, ai_status)
         send = tving or ta or modus == "alle"
         suksess = True
         if send:
-            tittel, melding, prio, tags = bygg_varsel(res, inst, op, ai_status, tving, ta)
+            tittel, melding, prio, tags = bygg_varsel(res, inst, op, ai_status, tving, ta, cfg)
             try:
                 ntfy_send(tittel, melding, prio, tags)
                 antall_sendt += 1
@@ -1066,6 +1099,7 @@ def evaluer(cfg):
                 "retning": retning,
                 "type": r["type"],
                 "niva": r.get("niva") or "sterk",
+                "risikofaktor": r.get("risikofaktor") or "",
                 "ai_beslutning": r["ai_beslutning"],
                 "resultat": resultat,
                 "r_netto": "" if r_netto is None else f"{r_netto:.2f}",
@@ -1076,7 +1110,7 @@ def evaluer(cfg):
     with open(RESULTAT_FIL, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(
             f,
-            fieldnames=["tid_utc", "instrument", "retning", "type", "niva", "ai_beslutning", "resultat", "r_netto", "usd"],
+            fieldnames=["tid_utc", "instrument", "retning", "type", "niva", "risikofaktor", "ai_beslutning", "resultat", "r_netto", "usd"],
         )
         w.writeheader()
         w.writerows(ut)
@@ -1098,6 +1132,10 @@ def evaluer(cfg):
     sammendrag("Alle", ut)
     for gruppe in sorted({x["niva"] for x in ut}):
         sammendrag(f"Nivå {gruppe}", [x for x in ut if x["niva"] == gruppe])
+    for gruppe in ("Lav", "Middels", "Høy"):
+        deler = [x for x in ut if x["risikofaktor"] == gruppe]
+        if deler:
+            sammendrag(f"Risiko {gruppe}", deler)
     for gruppe in sorted({x["ai_beslutning"] for x in ut}):
         sammendrag(f"AI={gruppe}", [x for x in ut if x["ai_beslutning"] == gruppe])
     for navn in sorted({x["instrument"] for x in ut}):
