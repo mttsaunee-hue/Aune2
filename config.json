@@ -104,5 +104,10 @@
     "min_rr": 1.5,
     "maks_per_dag": 4,
     "min_sikkerhet": "lav"
+  },
+  "god_mulighet": {
+    "_kommentar": "GOD MULIGHET-merke på de beste sterke oppsettene: AI sier ta med minst denne sikkerheten, kodens risikofaktor er Lav og AI ikke sier Høy risiko.",
+    "aktiv": true,
+    "min_sikkerhet": "hoy"
   }
 }

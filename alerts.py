@@ -766,6 +766,23 @@ def risikonivaa(res, op, ai_status):
     return "Lav" if poeng <= 0 else ("Middels" if poeng == 1 else "Høy")
 
 
+def er_god_mulighet(op, ai_status, cfg):
+    """
+    GOD MULIGHET = det aller beste: sterkt oppsett (aldri potensielt), AI sier ta med høy sikkerhet
+    (kan senkes i config), kodens risikofaktor er Lav og AI-en ikke vurderer risikoen som Høy.
+    """
+    g = cfg.get("god_mulighet") or {}
+    if not g.get("aktiv", True):
+        return False
+    if op.get("niva", "sterk") != "sterk" or ai_status.get("status") != "svar":
+        return False
+    if ai_status["beslutning"] != "ta":
+        return False
+    if SIKKERHET_RANG.get(ai_status["sikkerhet"], 0) < SIKKERHET_RANG[g.get("min_sikkerhet", "hoy")]:
+        return False
+    return op.get("risikofaktor") == "Lav" and ai_status.get("risiko") != "hoy"
+
+
 def ai_sier_ta(ai_status, cfg, niva="sterk"):
     """Ingen AI / AI-feil gir 'ta' (du skal ikke gå glipp av signaler fordi AI-en er nede)."""
     if ai_status["status"] != "svar":
@@ -797,7 +814,8 @@ def bygg_varsel(res, inst, op, ai_status, tving, ta, cfg=None):
     """Kort og ryddig varsel: retning, entry, SL, TP, R:R, størrelse og risiko. AI-tekst er valgfri."""
     h = op["handel"]
     pot = op.get("niva", "sterk") == "potensiell"
-    pre = ("[TEST] " if tving else "") + ("POTENSIELL " if pot else "")
+    god = bool(op.get("god_mulighet"))
+    pre = ("[TEST] " if tving else "") + ("GOD MULIGHET – " if god else "") + ("POTENSIELL " if pot else "")
     tittel = f'{pre}{h["retning"].upper()} {res["navn"]} {inst["giring"]}x'
     if pot:
         tittel += " (" + TYPE_NAVN.get(op["typ"], op["typ"].lower()) + ")"
@@ -817,10 +835,13 @@ def bygg_varsel(res, inst, op, ai_status, tving, ta, cfg=None):
     if (cfg or {}).get("varsel", {}).get("vis_ai_begrunnelse", True):
         if ai_status.get("status") == "svar":
             if ai_status["beslutning"] == "ta":
-                sik = {"lav": "Lav", "middels": "Middels", "hoy": "Høy", "høy": "Høy"}.get(ai_status["sikkerhet"], "")
-                forste = f"AI-sikkerhet {sik}"
+                forste = "AI: " + {
+                    "hoy": "Gir veldig god mening",
+                    "høy": "Gir veldig god mening",
+                    "middels": "Gir mening",
+                }.get(ai_status["sikkerhet"], "Litt tvilsom, men kan gi mening")
             else:
-                forste = "AI: Hopp"
+                forste = "AI: Ikke en god trade"
             tekst = ai_status["begrunnelse"].strip()
             linjer.append(forste + (f" – {tekst}" if tekst else ""))
         elif ai_status.get("status") == "feil":
@@ -828,7 +849,11 @@ def bygg_varsel(res, inst, op, ai_status, tving, ta, cfg=None):
     prioritet = 3 if (pot or not ta) else 4
     if not ta:
         prioritet = 2
+    if god:
+        prioritet = 5
     tags = ["chart_with_upwards_trend" if h["retning"] == "long" else "chart_with_downwards_trend"]
+    if god:
+        tags = ["star"] + tags
     if pot:
         prioritet = min(prioritet, 3)  # risky signaler får aldri høyeste prioritet
         tags = ["warning"] + tags
@@ -838,7 +863,7 @@ def bygg_varsel(res, inst, op, ai_status, tving, ta, cfg=None):
 LOGG_KOLONNER = [
     "tid_utc", "epoch", "instrument", "coin", "retning", "type", "entry", "stop", "mal",
     "rr_netto", "ekspo_usd", "margin_usd", "risiko_usd", "avgift_usd", "ai_beslutning",
-    "ai_sikkerhet", "ai_begrunnelse", "sendt", "niva", "risikofaktor", "ai_risiko",
+    "ai_sikkerhet", "ai_begrunnelse", "sendt", "niva", "risikofaktor", "ai_risiko", "god_mulighet",
 ]
 
 
@@ -890,6 +915,7 @@ def logg(res, inst, op, ai_status, sendt):
                 op.get("niva", "sterk"),
                 op.get("risikofaktor", ""),
                 ai_status.get("risiko", ""),
+                bool(op.get("god_mulighet")),
             ]
         )
 
@@ -997,6 +1023,7 @@ def kjor(cfg, torr=False, tving=False, kun=None):
 
         ta = ai_sier_ta(ai_status, cfg, niva)
         op["risikofaktor"] = risikonivaa(res, op, ai_status)
+        op["god_mulighet"] = (not tving) and er_god_mulighet(op, ai_status, cfg)
         send = tving or ta or modus == "alle"
         suksess = True
         if send:
@@ -1100,6 +1127,7 @@ def evaluer(cfg):
                 "type": r["type"],
                 "niva": r.get("niva") or "sterk",
                 "risikofaktor": r.get("risikofaktor") or "",
+                "god": "ja" if r.get("god_mulighet") == "True" else "",
                 "ai_beslutning": r["ai_beslutning"],
                 "resultat": resultat,
                 "r_netto": "" if r_netto is None else f"{r_netto:.2f}",
@@ -1110,7 +1138,7 @@ def evaluer(cfg):
     with open(RESULTAT_FIL, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(
             f,
-            fieldnames=["tid_utc", "instrument", "retning", "type", "niva", "risikofaktor", "ai_beslutning", "resultat", "r_netto", "usd"],
+            fieldnames=["tid_utc", "instrument", "retning", "type", "niva", "risikofaktor", "god", "ai_beslutning", "resultat", "r_netto", "usd"],
         )
         w.writeheader()
         w.writerows(ut)
@@ -1132,6 +1160,8 @@ def evaluer(cfg):
     sammendrag("Alle", ut)
     for gruppe in sorted({x["niva"] for x in ut}):
         sammendrag(f"Nivå {gruppe}", [x for x in ut if x["niva"] == gruppe])
+    if any(x["god"] for x in ut):
+        sammendrag("GOD MULIGHET", [x for x in ut if x["god"]])
     for gruppe in ("Lav", "Middels", "Høy"):
         deler = [x for x in ut if x["risikofaktor"] == gruppe]
         if deler:
