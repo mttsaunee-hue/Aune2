@@ -1,2 +1,3 @@
 tid_utc,epoch,instrument,coin,retning,type,entry,stop,mal,rr_netto,ekspo_usd,margin_usd,risiko_usd,avgift_usd,ai_beslutning,ai_sikkerhet,ai_begrunnelse,sendt,niva,risikofaktor,ai_risiko,god_mulighet
 2026-12-17 14:40,1797518414,SOL,SOL,short,PULLBACK,56.739,57.0737,55.8728,2.11,2500,1250,14.75,2.25,feil,,,True,sterk,Middels,,False
+2026-12-17 15:02,1797519741,TSLA,xyz:TSLA,long,BRUDD,380.75,377.995,391.194,3.26,2500,1250,18.09,2.25,feil,,,True,sterk,Lav,,False
