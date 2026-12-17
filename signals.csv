@@ -1,0 +1,6 @@
+tid_utc,instrument,pris,ema50,hendelser,ai_retning,entry,stop,target,rr,sikkerhet,gyldig,begrunnelse,notifisert
+2026-12-17 09:41,TSLA,372.16,365.15,NAER_NIVAA; BRUDD_OPP,,,,,,,False,,True
+2026-12-17 09:41,NVDA,129.54,127.234,NAER_NIVAA; BRUDD_OPP; EMA50_KRYSS_OPP,ingen,,,,,middels,False,"Pris ligger like under motstanden på 129,69 (6 touches), og en long ville gå mot daglig nedtrend med pris under daglig EMA50. Uten tydelig bekreftelse over 129,69 er risk/reward og trendbildet for uklart.",True
+2026-12-17 09:41,AMZN,254.38,253.26,NAER_NIVAA,ingen,,,,,lav,False,"Pris ligger midt mellom støtte 253,86 og motstand 256,04, og daglig trend er ned med pris under daglig EMA50. Risk/reward til neste nivå er under 2,0.",True
+2026-12-17 09:41,SOL,56.437,57.4797,NAER_NIVAA,,,,,,,False,,True
+2026-12-17 09:41,SUI,0.5535,0.563975,NAER_NIVAA,,,,,,,False,,True
