@@ -8,3 +8,6 @@ tid_utc,instrument,pris,ema50,hendelser,ai_retning,entry,stop,target,rr,sikkerhe
 2026-12-17 10:18,NVDA,129.42,127.234,EMA50_KRYSS_OPP,,,,,,,False,,True
 2026-12-17 10:18,AMZN,254.5,253.26,NAER_NIVAA,ingen,,,,,middels,False,"Prisen er under daglig EMA50 med nedtrend, så et long mot trenden mangler tydelig bekreftelse. Neste motstand på 256,04 gir for lav reward mot stop under 251,29 (ca. 1,5:1), under kravet på 2,0.",True
 2026-12-17 10:19,SUI,0.55461,0.563975,NAER_NIVAA,,,,,,,False,,True
+2026-12-17 10:51,NVDA,130.04,127.234,NAER_NIVAA; BRUDD_OPP,,,,,,,False,,True
+2026-12-17 10:51,SOL,56.873,57.4797,NAER_NIVAA,,,,,,,False,,True
+2026-12-17 10:52,SUI,0.56082,0.563975,NAER_NIVAA,,,,,,,False,,True
