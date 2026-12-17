@@ -2,3 +2,4 @@ tid_utc,epoch,instrument,coin,retning,type,entry,stop,mal,rr_netto,ekspo_usd,mar
 2026-12-17 14:40,1797518414,SOL,SOL,short,PULLBACK,56.739,57.0737,55.8728,2.11,2500,1250,14.75,2.25,feil,,,True,sterk,Middels,,False
 2026-12-17 15:02,1797519741,TSLA,xyz:TSLA,long,BRUDD,380.75,377.995,391.194,3.26,2500,1250,18.09,2.25,feil,,,True,sterk,Lav,,False
 2026-12-17 17:20,1797528041,SOL,SOL,short,TIDLIG,58.171,58.4954,57.608,1.36,2241,1121,12.50,2.02,feil,,,True,potensiell,Høy,,False
+2026-12-17 18:41,1797532899,NVDA,xyz:NVDA,long,PULLBACK,137.6,136.814,143.392,6.23,2500,1250,14.29,2.25,feil,,,True,sterk,Lav,,False
