@@ -11,3 +11,6 @@ tid_utc,instrument,pris,ema50,hendelser,ai_retning,entry,stop,target,rr,sikkerhe
 2026-12-17 10:51,NVDA,130.04,127.234,NAER_NIVAA; BRUDD_OPP,,,,,,,False,,True
 2026-12-17 10:51,SOL,56.873,57.4797,NAER_NIVAA,,,,,,,False,,True
 2026-12-17 10:52,SUI,0.56082,0.563975,NAER_NIVAA,,,,,,,False,,True
+2026-12-17 11:14,NVDA,130.32,127.234,EMA50_KRYSS_OPP,,,,,,,False,,True
+2026-12-17 11:14,BTC,45749.0,46615.9,NAER_NIVAA,ingen,,,,,lav,False,"Pris står nær motstanden på 45995 uten tydelig avvisning, og det finnes ingen støtte under prisen i dataene, så target og risk/reward kan ikke verifiseres. Dagstrenden er ned, men uten bekreftelse er det best å avstå.",True
+2026-12-17 11:14,SOL,56.925,57.4797,NAER_NIVAA,,,,,,,False,,True
