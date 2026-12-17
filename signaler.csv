@@ -4,3 +4,5 @@ tid_utc,epoch,instrument,coin,retning,type,entry,stop,mal,rr_netto,ekspo_usd,mar
 2026-12-17 17:20,1797528041,SOL,SOL,short,TIDLIG,58.171,58.4954,57.608,1.36,2241,1121,12.50,2.02,feil,,,True,potensiell,Høy,,False
 2026-12-17 18:41,1797532899,NVDA,xyz:NVDA,long,PULLBACK,137.6,136.814,143.392,6.23,2500,1250,14.29,2.25,feil,,,True,sterk,Lav,,False
 2026-12-17 20:03,1797537819,NVDA,xyz:NVDA,long,PULLBACK,138.28,137.054,143.82,4.01,2500,1250,22.16,2.25,feil,,,True,sterk,Lav,,False
+2026-12-17 20:43,1797540215,NVDA,xyz:NVDA,long,TIDLIG,137.98,137.054,143.763,5.39,1863,932,12.50,1.68,feil,,,True,potensiell,Middels,,False
+2026-12-17 20:43,1797540220,SPCX,xyz:SPCX,long,TIDLIG,151.78,150.827,156.247,3.97,1991,398,12.50,1.79,feil,,,True,potensiell,Middels,,False
