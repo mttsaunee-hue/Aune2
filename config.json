@@ -1,33 +1,107 @@
 {
+  "konto": {
+    "storrelse_usd": 5000,
+    "maks_posisjon_pst": 25,
+    "maks_posisjon_er": "margin",
+    "risiko_per_trade_pst": 0.5,
+    "maks_dagstap_pst": 2.0,
+    "maks_drawdown_pst": 3.0,
+    "avgift_rundtur_pst": 0.09,
+    "min_posisjon_usd": 300
+  },
   "instrumenter": [
-    {"navn": "TSLA", "coin": "xyz:TSLA"},
-    {"navn": "NVDA", "coin": "xyz:NVDA"},
-    {"navn": "AMZN", "coin": "xyz:AMZN"},
-    {"navn": "SPCX", "coin": "xyz:SPCX"},
-    {"navn": "BTC", "coin": "BTC"},
-    {"navn": "SOL", "coin": "SOL"},
-    {"navn": "SUI", "coin": "SUI"}
+    {
+      "navn": "TSLA",
+      "coin": "xyz:TSLA",
+      "giring": 2,
+      "type": "aksje"
+    },
+    {
+      "navn": "NVDA",
+      "coin": "xyz:NVDA",
+      "giring": 2,
+      "type": "aksje"
+    },
+    {
+      "navn": "AMZN",
+      "coin": "xyz:AMZN",
+      "giring": 2,
+      "type": "aksje"
+    },
+    {
+      "navn": "SPCX",
+      "coin": "xyz:SPCX",
+      "giring": 5,
+      "type": "aksje"
+    },
+    {
+      "navn": "BTC",
+      "coin": "BTC",
+      "giring": 5,
+      "type": "krypto"
+    },
+    {
+      "navn": "SOL",
+      "coin": "SOL",
+      "giring": 2,
+      "type": "krypto"
+    },
+    {
+      "navn": "SUI",
+      "coin": "SUI",
+      "giring": 2,
+      "type": "krypto"
+    }
   ],
-  "tidsramme": "4h",
-  "trend_tidsramme": "1d",
+  "tid": {
+    "aksje_tidssone": "America/New_York",
+    "aksje_fra": "09:45",
+    "aksje_til": "15:45",
+    "begrens_aksjer_til_boerstid": false,
+    "_kommentar": "Aksjene handles som perps 24/7 på kryptobørs. true = analyser kun aksjer i børstid (aksje_fra/aksje_til)."
+  },
   "analyse": {
-    "antall_candles": 250,
-    "pivot_k": 3,
+    "candles_15m": 200,
+    "candles_1t": 300,
+    "candles_4t": 120,
+    "pivot_k_1t": 3,
+    "pivot_k_4t": 2,
     "min_touches": 2,
     "klynge_toleranse_atr": 0.5,
-    "naer_nivaa_atr": 0.35,
-    "konfluens_atr": 0.5,
-    "cooldown_timer": 8
+    "sone_toleranse_atr": 0.25,
+    "maks_avstand_atr": 1.0,
+    "brudd_margin_atr": 0.1,
+    "stop_buffer_atr": 0.3,
+    "min_stop_atr": 0.4,
+    "maks_stop_atr": 2.0,
+    "maks_mal_atr": 3.5,
+    "min_rr": 2.0,
+    "atr_pst_min": 0.15,
+    "atr_pst_maks": 3.0,
+    "cooldown_minutter": 90,
+    "maks_signaler_per_dag": 6,
+    "evaluer_maks_timer": 24
   },
   "ai": {
     "aktiv": true,
     "modell": "claude-haiku-5-5",
-    "antall_candles_til_ai": 60,
-    "min_rr": 2.0,
-    "stop_atr_min": 0.5,
-    "stop_atr_maks": 3.0
+    "min_sikkerhet": "middels",
+    "candles_15m_til_ai": 40,
+    "candles_1t_til_ai": 24
   },
   "varsel": {
-    "modus": "alle"
+    "modus": "kun_signal"
+  },
+  "potensielle": {
+    "_kommentar": "RISKY-signaler: avvisning/brudd mot trend og tidlig varsel. Halv risiko og egen dagsgrense.",
+    "aktiv": true,
+    "mot_trend": true,
+    "tidlig": true,
+    "tidlig_avstand_atr": 0.5,
+    "min_touches_mot_trend": 3,
+    "risiko_faktor": 0.5,
+    "min_rr": 1.5,
+    "maks_per_dag": 4,
+    "min_sikkerhet": "lav"
   }
 }

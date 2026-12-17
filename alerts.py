@@ -1,14 +1,25 @@
 #!/usr/bin/env python3
 """
-Trading-varsler: støtte/motstand + EMA50 -> AI-vurdering -> push via ntfy.
+Trading-varsler v2.1 (daytrading, giring og risikostyring, 24/7).
 
-Datakilde: Hyperliquid (åpent API, ingen nøkkel). Aksjer ligger på dex "xyz"
-(Trade.xyz) med navn som "xyz:TSLA". Krypto har vanlige navn ("BTC", "SOL").
+Flyt:
+  1. Henter candles fra Hyperliquid/Trade.xyz-perps (samme marked som SizeProp), 24/7 for alle
+     instrumenter: 15m signal, 1t nivåer + EMA50, 4t trend.
+  2. KODEN finner daytrade-oppsett og regner ut entry, stop, mål, posisjonsstørrelse (med giring),
+     margin og dollarrisiko. To nivåer:
+       - sterk:       pullback i trendretning, brudd med trend
+       - potensiell:  RISKY. Avvisning mot trenden, brudd mot trenden, eller tidlig varsel før
+                      bekreftelse. Får halv risiko og egen dagsgrense.
+  3. AI-en er portvakt: den får oppsettet og svarer "ta" eller "hopp". Den regner aldri penger.
+  4. Du får push via ntfy med ferdige tall. Ingenting handles automatisk.
 
 Bruk:
-  python alerts.py          # vanlig kjøring (brukes av GitHub Actions)
-  python alerts.py --test   # sjekker alle instrumenter + sender testvarsel
-  python alerts.py --torr   # kjører analysen, men sender ingenting og kaller ikke AI
+  python alerts.py                    # vanlig kjøring (GitHub Actions hvert 5. minutt)
+  python alerts.py --test             # sjekker data, ntfy og AI
+  python alerts.py --torr             # viser oppsett og grunner, sender ingenting, ingen AI
+  python alerts.py --tving            # tvinger analyse + AI + varsel nå, selv uten oppsett
+  python alerts.py --tving --instrument TSLA
+  python alerts.py --evaluer          # måler hva som skjedde med tidligere signaler
 """
 import argparse
 import csv
@@ -17,16 +28,19 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import requests
 
 HL_URL = "https://api.hyperliquid.xyz/info"
 BASE = os.path.dirname(os.path.abspath(__file__))
-INTERVALL_MS = {"1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
-INTERVALL_NAVN = {"1h": "1t", "4h": "4t", "1d": "daglig"}
+INTERVALL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
 
 STATE_FIL = os.path.join(BASE, "state.json")
-LOGG_FIL = os.path.join(BASE, "signals.csv")
+LOGG_FIL = os.path.join(BASE, "signaler.csv")
+RESULTAT_FIL = os.path.join(BASE, "resultater.csv")
+
+SIKKERHET_RANG = {"lav": 0, "middels": 1, "hoy": 2, "høy": 2}
 
 
 # ----------------------------------------------------------------------------
@@ -38,12 +52,20 @@ def les_config():
 
 
 def fmt(x):
-    """Rund til 6 gjeldende siffer (kort og lesbart for både varsel og AI)."""
+    """Rund til 6 gjeldende siffer."""
     return float(f"{x:.6g}")
 
 
-def tid_iso(ms):
+def usd(x):
+    return "$" + f"{x:,.0f}".replace(",", " ")
+
+
+def tid_kort(ms):
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%d.%m %H:%M")
+
+
+def dato_oslo():
+    return datetime.now(ZoneInfo("Europe/Oslo")).strftime("%Y-%m-%d")
 
 
 def post_json(url, payload, forsok=3, timeout=20):
@@ -93,7 +115,7 @@ def hent_candles(coin, intervall, antall):
 # Indikatorer
 # ----------------------------------------------------------------------------
 def ema(verdier, periode):
-    """EMA med SMA som startverdi. Returnerer liste like lang som input (None før start)."""
+    """EMA med SMA som startverdi. Liste like lang som input (None før start)."""
     if len(verdier) < periode:
         raise ValueError(f"For få candles for EMA{periode}: {len(verdier)}")
     k = 2 / (periode + 1)
@@ -130,12 +152,12 @@ def pivoter(candles, k):
     punkter = []
     for i in range(k, len(candles) - k):
         h = candles[i]["h"]
-        l = candles[i]["l"]
+        lo = candles[i]["l"]
         vindu = range(i - k, i + k + 1)
         if all(h >= candles[j]["h"] for j in vindu):
             punkter.append((i, h))
-        if all(l <= candles[j]["l"] for j in vindu):
-            punkter.append((i, l))
+        if all(lo <= candles[j]["l"] for j in vindu):
+            punkter.append((i, lo))
     return punkter
 
 
@@ -157,16 +179,15 @@ def finn_nivaaer(punkter, toleranse, min_touches):
     ]
 
 
-def dagstrend(daglige):
-    """Enkel trend fra daglig EMA50: pris over/under og hvilken vei EMA peker."""
-    if not daglige or len(daglige) < 57:
-        return {"retning": "ukjent (for lite daglig historikk)"}
-    lukkede = daglige[:-1]
+def trend_fra(candles):
+    """Trend fra EMA50: pris over/under og hvilken vei EMA peker (siste 5 candles)."""
+    if not candles or len(candles) < 57:
+        return {"retning": "ukjent"}
+    lukkede = candles[:-1]
     closes = [c["c"] for c in lukkede]
     e = ema(closes, 50)
     now = e[-1]
-    for_5 = e[-6]
-    stigning = (now - for_5) / now * 100
+    stigning = (now - e[-6]) / now * 100
     over = closes[-1] > now
     if over and stigning > 0:
         retning = "opp"
@@ -176,219 +197,556 @@ def dagstrend(daglige):
         retning = "blandet"
     return {
         "retning": retning,
-        "pris_over_ema50_daglig": over,
-        "ema50_daglig": fmt(now),
-        "ema50_daglig_endring_5d_pst": round(stigning, 2),
+        "ema50": fmt(now),
+        "pris_over_ema50": over,
+        "ema50_endring_5_candles_pst": round(stigning, 2),
     }
+
+
+# ----------------------------------------------------------------------------
+# Marked
+# ----------------------------------------------------------------------------
+def i_amerikansk_boerstid(inst, cfg, naa=None):
+    """Er vi innenfor ordinær amerikansk børstid (vinduet i config)? Kun for aksjer, ellers None."""
+    if inst.get("type") != "aksje":
+        return None
+    t = cfg["tid"]
+    ny = (naa or datetime.now(timezone.utc)).astimezone(ZoneInfo(t["aksje_tidssone"]))
+    if ny.weekday() >= 5:
+        return False
+    fh, fm = (int(x) for x in t["aksje_fra"].split(":"))
+    th, tm = (int(x) for x in t["aksje_til"].split(":"))
+    minutt = ny.hour * 60 + ny.minute
+    return fh * 60 + fm <= minutt <= th * 60 + tm
+
+
+def marked_apent(inst, cfg, naa=None):
+    """
+    Aksjene handles som perps på kryptobørs og er åpne 24/7, så som standard er alt åpent.
+    Sett tid.begrens_aksjer_til_boerstid=true i config for å kun analysere aksjer i børstid.
+    """
+    if not cfg.get("tid", {}).get("begrens_aksjer_til_boerstid", False):
+        return True
+    ute = i_amerikansk_boerstid(inst, cfg, naa)
+    return True if ute is None else ute
 
 
 # ----------------------------------------------------------------------------
 # Analyse av ett instrument
 # ----------------------------------------------------------------------------
-def analyser(navn, c4, c1d, cfg):
-    a_cfg = cfg["analyse"]
-    lukkede = c4[:-1]  # siste candle er ikke ferdig
-    pris = c4[-1]["c"]
-    closes = [c["c"] for c in lukkede]
+def analyser(inst, c15, c1h, c4h, cfg):
+    a = cfg["analyse"]
+    lukk15 = c15[:-1]  # siste candle er ikke ferdig
+    lukk1h = c1h[:-1]
+    pris = c15[-1]["c"]
 
-    e = ema(closes, 50)
-    ema_now, ema_prev = e[-1], e[-2]
-    a = atr(lukkede, 14)
+    e1h = ema([c["c"] for c in lukk1h], 50)
+    ema1h = e1h[-1]
+    slope1h = (ema1h - e1h[-6]) / ema1h * 100
+    atr1h = atr(lukk1h, 14)
+    atr15 = atr(lukk15, 14)
 
-    punkter = pivoter(lukkede, a_cfg["pivot_k"])
-    nivaaer = finn_nivaaer(punkter, a_cfg["klynge_toleranse_atr"] * a, a_cfg["min_touches"])
+    punkter = pivoter(lukk1h, a["pivot_k_1t"])
+    if c4h and len(c4h) > 2 * a["pivot_k_4t"] + 3:
+        lukk4h = c4h[:-1]
+        punkter += [(i + 100_000, p) for i, p in pivoter(lukk4h, a["pivot_k_4t"])]
+    nivaaer = finn_nivaaer(punkter, a["klynge_toleranse_atr"] * atr1h, a["min_touches"])
 
-    hendelser = []
-
-    # 1) Nær et nivå (kun det nærmeste)
-    naer = [n for n in nivaaer if abs(n["pris"] - pris) <= a_cfg["naer_nivaa_atr"] * a]
-    if naer:
-        n = min(naer, key=lambda x: abs(x["pris"] - pris))
-        rolle = "stotte" if n["pris"] < pris else "motstand"
-        h = {"type": "NAER_NIVAA", "rolle": rolle, "nivaa": fmt(n["pris"]), "touches": n["touches"]}
-        if abs(n["pris"] - ema_now) <= a_cfg["konfluens_atr"] * a:
-            h["konfluens_med_ema50"] = True
-        hendelser.append(h)
-
-    # 2) Brudd: forrige lukkede candle på én side, siste lukkede på andre side
-    for n in nivaaer:
-        if closes[-2] < n["pris"] <= closes[-1]:
-            hendelser.append({"type": "BRUDD_OPP", "nivaa": fmt(n["pris"]), "touches": n["touches"]})
-        elif closes[-2] > n["pris"] >= closes[-1]:
-            hendelser.append({"type": "BRUDD_NED", "nivaa": fmt(n["pris"]), "touches": n["touches"]})
-
-    # 3) Kryss av EMA50 (på siste lukkede candle)
-    if (closes[-2] - ema_prev) * (closes[-1] - ema_now) < 0:
-        retning = "OPP" if closes[-1] > ema_now else "NED"
-        hendelser.append({"type": f"EMA50_KRYSS_{retning}", "ema50": fmt(ema_now)})
-
-    # Nivåer over/under pris til AI-en (3 nærmeste hver vei)
     over = sorted([n for n in nivaaer if n["pris"] > pris], key=lambda x: x["pris"])[:3]
     under = sorted([n for n in nivaaer if n["pris"] <= pris], key=lambda x: -x["pris"])[:3]
 
     return {
-        "navn": navn,
+        "navn": inst["navn"],
         "pris": pris,
-        "ema50": ema_now,
-        "ema50_stigning_pst": (ema_now - e[-6]) / ema_now * 100,
-        "atr": a,
-        "hendelser": hendelser,
+        "ema1h": ema1h,
+        "ema1h_stigning_pst": slope1h,
+        "atr1h": atr1h,
+        "atr15": atr15,
+        "trend4t": trend_fra(c4h),
+        "nivaaer": nivaaer,
         "nivaa_over": [{"pris": fmt(n["pris"]), "touches": n["touches"]} for n in over],
         "nivaa_under": [{"pris": fmt(n["pris"]), "touches": n["touches"]} for n in under],
-        "siste_lukket_t": lukkede[-1]["t"],
-        "trend": dagstrend(c1d),
-        "candles": lukkede,
+        "closed15": lukk15,
+        "closed1h": lukk1h,
     }
 
 
 # ----------------------------------------------------------------------------
-# Dedup / cooldown
+# Handel: stop, mål, størrelse med giring
+# ----------------------------------------------------------------------------
+def bygg_handel(res, inst, retning, typ, sone, cfg, streng=True, risiko_faktor=1.0, min_rr=None):
+    """
+    Regner ut entry/stop/mål og posisjonsstørrelse.
+    streng=True: returnerer (None, grunner) hvis reglene brytes.
+    streng=False: returnerer alltid en handel, med brutte regler som advarsler (brukes av --tving).
+    risiko_faktor: andel av vanlig risiko (potensielle signaler bruker f.eks. 0.5).
+    min_rr: overstyrer analyse.min_rr (potensielle signaler kan ha et lavere krav).
+    """
+    a = cfg["analyse"]
+    mr = a["min_rr"] if min_rr is None else min_rr
+    k = cfg["konto"]
+    pris = res["pris"]
+    atr1h = res["atr1h"]
+    sign = 1 if retning == "long" else -1
+    siste = res["closed15"][-1]
+    problemer = []
+
+    buffer = a["stop_buffer_atr"] * atr1h
+    if typ.startswith("BRUDD") or typ == "TIDLIG":
+        stop = sone - sign * buffer
+    elif retning == "long":
+        stop = min(sone, siste["l"]) - buffer
+    else:
+        stop = max(sone, siste["h"]) + buffer
+
+    risiko = (pris - stop) * sign  # prisavstand til stop
+    if risiko <= 0:
+        if streng:
+            return None, ["stop havner på feil side av prisen"]
+        stop = pris - sign * atr1h
+        risiko = atr1h
+        problemer.append("stop lå på feil side – bruker 1 ATR(1t)")
+
+    if risiko < a["min_stop_atr"] * atr1h:
+        problemer.append(f"stop for tett ({risiko / atr1h:.2f} ATR(1t), støy)")
+    if risiko > a["maks_stop_atr"] * atr1h:
+        problemer.append(f"stop for bred ({risiko / atr1h:.2f} ATR(1t))")
+
+    # Mål: nærmeste nivå foran. Blokkerer nivået for tidlig, er det ikke plass til R:R.
+    foran = sorted(
+        [n["pris"] for n in res["nivaaer"] if (n["pris"] - pris) * sign > 0.1 * atr1h],
+        key=lambda p: abs(p - pris),
+    )
+    nærmeste = foran[0] if foran else None
+    tak = a["maks_mal_atr"] * atr1h
+    if nærmeste is not None and abs(nærmeste - pris) < mr * risiko:
+        problemer.append(
+            f"nivå {fmt(nærmeste)} blokkerer: kun {abs(nærmeste - pris) / risiko:.1f}R til neste nivå"
+        )
+    mal_avstand = min(abs(nærmeste - pris), tak) if nærmeste is not None else tak
+    mal = pris + sign * mal_avstand
+    gevinst_pris = abs(mal - pris)
+    brutto_rr = gevinst_pris / risiko
+
+    # Størrelse
+    stop_pst = risiko / pris
+    giring = inst["giring"]
+    risiko_budsjett = k["storrelse_usd"] * k["risiko_per_trade_pst"] / 100 * risiko_faktor
+    ekspo_risiko = risiko_budsjett / stop_pst
+    maks_basis = k["storrelse_usd"] * k["maks_posisjon_pst"] / 100
+    maks_ekspo = maks_basis * (giring if k["maks_posisjon_er"] == "margin" else 1)
+    ekspo = min(ekspo_risiko, maks_ekspo)
+    margin = ekspo / giring
+    tap_usd = ekspo * stop_pst
+    gevinst_usd = ekspo * gevinst_pris / pris
+    avgift = ekspo * k["avgift_rundtur_pst"] / 100
+    netto_rr = (gevinst_usd - avgift) / (tap_usd + avgift) if (tap_usd + avgift) > 0 else 0
+
+    if brutto_rr < mr:
+        problemer.append(f"R:R {brutto_rr:.1f} under {mr}")
+    if netto_rr < mr * 0.9:
+        problemer.append(f"R:R etter avgifter {netto_rr:.1f} er for lavt")
+    if ekspo < k["min_posisjon_usd"]:
+        problemer.append(f"posisjonen blir for liten ({usd(ekspo)})")
+
+    handel = {
+        "retning": retning,
+        "entry": pris,
+        "stop": stop,
+        "mal": mal,
+        "stop_pst": stop_pst * 100,
+        "rr_brutto": brutto_rr,
+        "rr_netto": netto_rr,
+        "giring": giring,
+        "ekspo_usd": ekspo,
+        "margin_usd": margin,
+        "risiko_usd": tap_usd,
+        "risiko_pst_konto": tap_usd / k["storrelse_usd"] * 100,
+        "dagstap_andel_pst": tap_usd / (k["storrelse_usd"] * k["maks_dagstap_pst"] / 100) * 100,
+        "gevinst_usd": gevinst_usd,
+        "avgift_usd": avgift,
+        "begrenset_av_tak": ekspo_risiko > maks_ekspo,
+        "risiko_faktor": risiko_faktor,
+        "advarsler": problemer,
+    }
+    if streng and problemer:
+        return None, problemer
+    return handel, problemer
+
+
+# ----------------------------------------------------------------------------
+# Oppsett (daytrade)
+# ----------------------------------------------------------------------------
+def finn_oppsett(res, inst, cfg):
+    """Returnerer (oppsett, avviste). Oppsett: pullback i trendretning eller brudd med trend."""
+    a = cfg["analyse"]
+    avvist = []
+    pris, atr1h = res["pris"], res["atr1h"]
+
+    atr_pst = atr1h / pris * 100
+    if not (a["atr_pst_min"] <= atr_pst <= a["atr_pst_maks"]):
+        return [], [f"volatilitet utenfor grensene (ATR 1t = {atr_pst:.2f} % av pris)"]
+
+    trend = res["trend4t"]["retning"]
+    c = res["closed15"]
+    siste, forrige = c[-1], c[-2]
+    tol = a["sone_toleranse_atr"] * atr1h
+    kand = [("EMA50 1t", res["ema1h"])] + [(f'nivå {fmt(n["pris"])}', n["pris"]) for n in res["nivaaer"]]
+    funnet = []
+
+    # Pullback i trendretning: wick inn i sone og lukking tilbake i trendretning
+    if trend == "opp":
+        k = [
+            (t, z)
+            for t, z in kand
+            if siste["l"] <= z + tol and siste["l"] >= z - 0.5 * atr1h and siste["c"] > z and siste["c"] > siste["o"]
+        ]
+        if k:
+            t, z = min(k, key=lambda x: abs(x[1] - siste["l"]))
+            funnet.append(("PULLBACK", "long", z, f"pullback til {t}"))
+        else:
+            avvist.append("ingen long-pullback (4t-trend opp, men ingen bekreftet sone-touch)")
+    elif trend == "ned":
+        k = [
+            (t, z)
+            for t, z in kand
+            if siste["h"] >= z - tol and siste["h"] <= z + 0.5 * atr1h and siste["c"] < z and siste["c"] < siste["o"]
+        ]
+        if k:
+            t, z = min(k, key=lambda x: abs(x[1] - siste["h"]))
+            funnet.append(("PULLBACK", "short", z, f"pullback til {t}"))
+        else:
+            avvist.append("ingen short-pullback (4t-trend ned, men ingen bekreftet sone-touch)")
+    else:
+        avvist.append(f"4t-trend er {trend}: ingen pullback-oppsett")
+
+    # Brudd: lukker forbi nivå med margin, ikke mot 4t-trenden
+    m = a["brudd_margin_atr"] * atr1h
+    beste = {}
+    for n in res["nivaaer"]:
+        z = n["pris"]
+        if forrige["c"] <= z and siste["c"] > z + m and trend != "ned":
+            if "long" not in beste or n["touches"] > beste["long"][1]:
+                beste["long"] = (z, n["touches"])
+        if forrige["c"] >= z and siste["c"] < z - m and trend != "opp":
+            if "short" not in beste or n["touches"] > beste["short"][1]:
+                beste["short"] = (z, n["touches"])
+    for retning, (z, touches) in beste.items():
+        ord_ = "opp over" if retning == "long" else "ned under"
+        funnet.append(("BRUDD", retning, z, f"brudd {ord_} {fmt(z)} ({touches} touch)"))
+
+    oppsett = []
+    for typ, retning, z, beskrivelse in funnet:
+        if abs(pris - z) > a["maks_avstand_atr"] * atr1h:
+            avvist.append(f"{typ} {retning}: pris har løpt for langt fra sonen")
+            continue
+        handel, problemer = bygg_handel(res, inst, retning, typ, z, cfg, streng=True)
+        if handel is None:
+            avvist.append(f"{typ} {retning} ({beskrivelse}): " + "; ".join(problemer))
+            continue
+        oppsett.append(
+            {
+                "typ": typ,
+                "retning": retning,
+                "sone": z,
+                "beskrivelse": beskrivelse,
+                "handel": handel,
+                "niva": "sterk",
+                "risiko_notat": "",
+            }
+        )
+    return oppsett, avvist
+
+
+def avvisning(retning, z, siste, tol, atr1h):
+    """Wick inn i sonen og lukking tilbake bort fra den, med candle i retningen."""
+    if retning == "long":
+        return siste["l"] <= z + tol and siste["l"] >= z - 0.5 * atr1h and siste["c"] > z and siste["c"] > siste["o"]
+    return siste["h"] >= z - tol and siste["h"] <= z + 0.5 * atr1h and siste["c"] < z and siste["c"] < siste["o"]
+
+
+def finn_potensielle(res, inst, cfg):
+    """
+    POTENSIELLE (risky) oppsett. Løsere enn de sterke, derfor halv risiko og egen dagsgrense:
+      MOT_TREND        avvisning ved sterkt nivå (mange touch) mot 4t-trenden
+                       (ved blandet trend: begge veier, vanlig touch-krav)
+      BRUDD_MOT_TREND  brudd av sterkt nivå mot 4t-trenden
+      TIDLIG           pris nærmer seg sone i trendretning, ingen bekreftelse ennå
+    Returnerer (oppsett, avviste).
+    """
+    p = cfg.get("potensielle") or {}
+    if not p.get("aktiv"):
+        return [], []
+    a = cfg["analyse"]
+    pris, atr1h = res["pris"], res["atr1h"]
+    atr_pst = atr1h / pris * 100
+    if not (a["atr_pst_min"] <= atr_pst <= a["atr_pst_maks"]):
+        return [], []  # begrunnelsen står allerede i avviste fra finn_oppsett
+
+    trend = res["trend4t"]["retning"]
+    retningsloes = trend not in ("opp", "ned")
+    c = res["closed15"]
+    siste, forrige = c[-1], c[-2]
+    tol = a["sone_toleranse_atr"] * atr1h
+    m = a["brudd_margin_atr"] * atr1h
+    min_mot = p["min_touches_mot_trend"]
+    krav_touch = a["min_touches"] if retningsloes else min_mot
+    funnet = {}  # (typ, retning) -> (touches, z, beskrivelse, notat)
+
+    def foreslaa(typ, retning, z, touches, beskrivelse, notat):
+        nokk = (typ, retning)
+        if nokk not in funnet or touches > funnet[nokk][0]:
+            funnet[nokk] = (touches, z, beskrivelse, notat)
+
+    if p.get("mot_trend", True):
+        for n in res["nivaaer"]:
+            z, t = n["pris"], n["touches"]
+            if t < krav_touch:
+                continue
+            for retning in ("long", "short"):
+                mot = (trend == "opp" and retning == "short") or (trend == "ned" and retning == "long")
+                if not (mot or retningsloes):
+                    continue
+                if avvisning(retning, z, siste, tol, atr1h):
+                    side = "støtte" if retning == "long" else "motstand"
+                    if retningsloes:
+                        besk = f"avvisning ved {side} {fmt(z)} ({t} touch), 4t-trend {trend}"
+                        notat = f"4t-trenden er {trend}, så ingen tydelig retning"
+                    else:
+                        besk = f"avvisning ved {side} {fmt(z)} ({t} touch), MOT 4t-trend {trend}"
+                        notat = f"går mot 4t-trenden ({trend})"
+                    foreslaa("MOT_TREND", retning, z, t, besk, notat)
+            # brudd mot trenden (kun når trenden er tydelig; ellers dekkes bruddet av vanlige oppsett)
+            if not retningsloes and t >= min_mot:
+                if trend == "ned" and forrige["c"] <= z and siste["c"] > z + m:
+                    foreslaa(
+                        "BRUDD_MOT_TREND", "long", z, t,
+                        f"brudd opp over {fmt(z)} ({t} touch), MOT 4t-trend ned",
+                        "brudd mot 4t-trenden, kan være falskt brudd",
+                    )
+                if trend == "opp" and forrige["c"] >= z and siste["c"] < z - m:
+                    foreslaa(
+                        "BRUDD_MOT_TREND", "short", z, t,
+                        f"brudd ned under {fmt(z)} ({t} touch), MOT 4t-trend opp",
+                        "brudd mot 4t-trenden, kan være falskt brudd",
+                    )
+
+    if p.get("tidlig", True) and trend in ("opp", "ned"):
+        retning = "long" if trend == "opp" else "short"
+        maks_avst = p["tidlig_avstand_atr"] * atr1h
+        kand = [("EMA50 1t", res["ema1h"], 0)] + [
+            (f'nivå {fmt(n["pris"])} ({n["touches"]} touch)', n["pris"], n["touches"]) for n in res["nivaaer"]
+        ]
+        naer = []
+        for t, z, touches in kand:
+            avst = (pris - z) if retning == "long" else (z - pris)
+            if avst < 0 or avst > maks_avst:
+                continue
+            if (retning == "long" and siste["c"] <= z) or (retning == "short" and siste["c"] >= z):
+                continue
+            if avvisning(retning, z, siste, tol, atr1h):
+                continue  # da er det en vanlig pullback, ikke tidlig
+            naer.append((avst, t, z, touches))
+        if naer:
+            avst, t, z, touches = min(naer)
+            foreslaa(
+                "TIDLIG", retning, z, touches,
+                f"TIDLIG: pris nærmer seg {t} ({avst / atr1h:.2f} ATR unna), ikke bekreftet",
+                "ingen bekreftelse ennå, prisen kan snu før den når sonen eller gå rett gjennom",
+            )
+
+    oppsett, avvist = [], []
+    for (typ, retning), (touches, z, besk, notat) in funnet.items():
+        if abs(pris - z) > a["maks_avstand_atr"] * atr1h:
+            avvist.append(f"potensiell {typ} {retning}: pris har løpt for langt fra sonen")
+            continue
+        handel, problemer = bygg_handel(
+            res, inst, retning, typ, z, cfg, streng=True,
+            risiko_faktor=p["risiko_faktor"], min_rr=p["min_rr"],
+        )
+        if handel is None:
+            avvist.append(f"potensiell {typ} {retning} ({besk}): " + "; ".join(problemer))
+            continue
+        oppsett.append(
+            {
+                "typ": typ,
+                "retning": retning,
+                "sone": z,
+                "beskrivelse": besk,
+                "handel": handel,
+                "niva": "potensiell",
+                "risiko_notat": notat,
+            }
+        )
+    return oppsett, avvist
+
+
+def manuelt_oppsett(res, inst, cfg):
+    """Brukes av --tving når det ikke finnes noe ekte oppsett."""
+    trend = res["trend4t"]["retning"]
+    if trend == "opp":
+        retning = "long"
+    elif trend == "ned":
+        retning = "short"
+    else:
+        retning = "long" if res["pris"] >= res["ema1h"] else "short"
+    handel, _ = bygg_handel(res, inst, retning, "MANUELL", res["ema1h"], cfg, streng=False)
+    return {
+        "typ": "MANUELL",
+        "retning": retning,
+        "sone": res["ema1h"],
+        "beskrivelse": "manuell analyse (ingen utløsende oppsett akkurat nå)",
+        "handel": handel,
+        "niva": "sterk",
+        "risiko_notat": "",
+    }
+
+
+# ----------------------------------------------------------------------------
+# State / cooldown
 # ----------------------------------------------------------------------------
 def les_state():
     try:
         with open(STATE_FIL, encoding="utf-8") as f:
-            return json.load(f)
+            s = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
-        return {"sendt": {}}
+        s = {}
+    s.setdefault("sendt", {})
+    s.setdefault("dag", {})
+    return s
 
 
 def lagre_state(state):
     naa = time.time()
     state["sendt"] = {k: v for k, v in state["sendt"].items() if naa - v < 3 * 86400}
+    # nøklene er "ÅÅÅÅ-MM-DD" (sterke) og "ÅÅÅÅ-MM-DD|pot" (potensielle): behold de 3 siste datoene
+    siste_dager = sorted({k.split("|")[0] for k in state["dag"]})[-3:]
+    state["dag"] = {k: v for k, v in state["dag"].items() if k.split("|")[0] in siste_dager}
     with open(STATE_FIL, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=1, ensure_ascii=False)
 
 
-def nokkel(res, h):
-    """Stabil nøkkel for en hendelse. Nivåer bøtte-inndeles i 0,5 % så små justeringer ikke gir nytt varsel."""
-    pris = res["pris"]
-    nivaa = h.get("nivaa", h.get("ema50", 0))
-    botte = round(nivaa / pris * 200)
-    if h["type"].startswith(("BRUDD", "EMA50_KRYSS")):
-        return f'{res["navn"]}|{h["type"]}|{botte}|{res["siste_lukket_t"]}'
-    return f'{res["navn"]}|{h["type"]}|{botte}'
-
-
-def filtrer_nye(res, state, cooldown_timer):
-    naa = time.time()
-    nye = []
-    for h in res["hendelser"]:
-        k = nokkel(res, h)
-        siste = state["sendt"].get(k)
-        if siste is None or naa - siste >= cooldown_timer * 3600:
-            nye.append((k, h))
-    return nye
+def nokkel(res, op):
+    botte = round(op["sone"] / res["pris"] * 200)  # 0,5 %-bøtter
+    return f'{res["navn"]}|{op["retning"]}|{op["typ"]}|{botte}'
 
 
 # ----------------------------------------------------------------------------
-# AI-vurdering
+# AI som portvakt
 # ----------------------------------------------------------------------------
-SYSTEM_PROMPT = """Du er en nøktern teknisk analytiker. Du får tall for ett handlet instrument: \
-pris, EMA50 på 4t, ATR, nærmeste støtte/motstand-nivåer, daglig trend, hendelser som nettopp \
-utløste varselet, og de siste candles ([tid, open, high, low, close, volum]).
+SYSTEM_PROMPT = """Du er en nøktern daytrade-assistent og portvakt. Koden har allerede funnet et \
+oppsett og regnet ut entry, stop, mål og størrelse etter faste regler. Din jobb er KUN å avgjøre om \
+oppsettet bør tas nå. Du skal ikke endre tall og ikke regne penger.
+
+Du får: oppsettet, 4t-trend, EMA50 på 1t, ATR(1t), nærmeste støtte/motstand over og under, \
+tidspunkt, og de siste candles ([tid, open, high, low, close, volum]).
 
 Svar KUN med ett JSON-objekt, uten annen tekst:
-{"retning":"long|short|ingen","entry":tall|null,"stop":tall|null,"target":tall|null,\
-"sikkerhet":"lav|middels|høy","begrunnelse":"maks 2 korte setninger på norsk"}
+{"beslutning":"ta|hopp","sikkerhet":"lav|middels|hoy","begrunnelse":"maks 2 korte setninger på norsk",\
+"advarsel":"kort tekst eller tom streng"}
 
-Regler:
-- "ingen" er riktig og vanligste svar når bildet er uklart, pris står midt mellom nivåer, \
-signalet går mot dagstrenden uten tydelig bekreftelse, eller risk/reward ikke er minst {min_rr}.
-- Stop skal ligge bak et nivå eller en nylig topp/bunn, ikke vilkårlig.
-- Target skal ligge ved neste nivå i trade-retningen.
-- Bruk bare tallene du har fått. Ikke finn opp nivåer, nyheter eller data."""
+Si "hopp" når: signalet går mot 4t-trenden, nivået er svakt (få touch), prisen allerede har løpt \
+vekk fra sonen, siste candles er kaotiske eller store utmattelseskandler, målet møter et nytt nivå like \
+foran, volumet bekrefter ikke, eller du er i tvil. "hopp" er det vanligste og riktige svaret mesteparten av \
+tiden. Holdetid er normalt timer, maks ett døgn. Bruk bare tallene du har fått. Ikke finn opp nyheter.
+
+Instrumentene handles som perpetual futures på kryptobørs, døgnet rundt, også aksjene. Tidspunkt utenfor \
+ordinær amerikansk børstid er derfor normalt og er ikke i seg selv en grunn til å hoppe over. Du får \
+feltet "innenfor_ordinaer_amerikansk_boerstid" kun for aksjer: utenfor børstid kan det være tynnere \
+likviditet og større hopp, ta det med i vurderingen av candles og volum.
+
+Oppsettet har et felt "niva":
+- "sterk": vanlig oppsett (pullback eller brudd i trendretning).
+- "potensiell": bevisst RISKY. Det kan gå mot 4t-trenden (avvisning/brudd mot trend) eller være "TIDLIG" \
+(pris nærmer seg en sone uten bekreftelse). Koden har allerede halvert risikoen. Her er du ekstra kritisk: \
+svar "ta" bare når du kan peke på en konkret grunn i candles eller volum (tydelig avvisningsvik, \
+utmattelse, volum som snur, nivå med mange touch). Nevn alltid i "advarsel" hva som gjør det risky. \
+Er du i tvil, "hopp"."""
 
 
-def spor_ai(res, cfg):
+def spor_ai(res, inst, op, cfg):
     import anthropic  # importeres her slik at --torr virker uten nøkkel
 
     ai = cfg["ai"]
-    n = ai["antall_candles_til_ai"]
-    candles = [
-        [tid_iso(c["t"]), fmt(c["o"]), fmt(c["h"]), fmt(c["l"]), fmt(c["c"]), fmt(c["v"])]
-        for c in res["candles"][-n:]
-    ]
+    h = op["handel"]
+    n15, n1h = ai["candles_15m_til_ai"], ai["candles_1t_til_ai"]
+
+    def rad(c):
+        return [tid_kort(c["t"]), fmt(c["o"]), fmt(c["h"]), fmt(c["l"]), fmt(c["c"]), fmt(c["v"])]
+
+    naa = datetime.now(timezone.utc)
     pakke = {
         "instrument": res["navn"],
-        "tidsramme": INTERVALL_NAVN[cfg["tidsramme"]],
+        "giring": inst["giring"],
+        "tidspunkt_utc": naa.strftime("%a %d.%m %H:%M"),
+        **(
+            {"innenfor_ordinaer_amerikansk_boerstid": i_amerikansk_boerstid(inst, cfg, naa)}
+            if inst.get("type") == "aksje"
+            else {}
+        ),
+        "oppsett": {
+            "niva": op.get("niva", "sterk"),
+            "risiko_notat": op.get("risiko_notat", ""),
+            "type": op["typ"],
+            "retning": op["retning"],
+            "beskrivelse": op["beskrivelse"],
+            "entry": fmt(h["entry"]),
+            "stop": fmt(h["stop"]),
+            "mal": fmt(h["mal"]),
+            "rr_brutto": round(h["rr_brutto"], 2),
+            "rr_netto_etter_avgift": round(h["rr_netto"], 2),
+            "stop_avstand_pst": round(h["stop_pst"], 2),
+            "kodens_advarsler": h["advarsler"],
+        },
+        "trend_4t": res["trend4t"],
+        "ema50_1t": fmt(res["ema1h"]),
+        "ema50_1t_endring_5_candles_pst": round(res["ema1h_stigning_pst"], 2),
+        "atr_1t": fmt(res["atr1h"]),
         "pris_naa": fmt(res["pris"]),
-        "ema50": fmt(res["ema50"]),
-        "ema50_endring_5_candles_pst": round(res["ema50_stigning_pst"], 2),
-        "atr14": fmt(res["atr"]),
-        "dagstrend": res["trend"],
-        "hendelser": res["hendelser"],
         "nivaa_over_pris": res["nivaa_over"],
         "nivaa_under_pris": res["nivaa_under"],
-        "candles": candles,
+        "candles_15m": [rad(c) for c in res["closed15"][-n15:]],
+        "candles_1t": [rad(c) for c in res["closed1h"][-n1h:]],
     }
     klient = anthropic.Anthropic()  # leser ANTHROPIC_API_KEY fra miljøet
     svar = klient.messages.create(
         model=ai["modell"],
-        max_tokens=600,
-        system=SYSTEM_PROMPT.replace("{min_rr}", str(ai["min_rr"])),
+        max_tokens=500,
+        system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": json.dumps(pakke, ensure_ascii=False)}],
     )
     tekst = "".join(b.text for b in svar.content if getattr(b, "type", "") == "text").strip()
-    if tekst.startswith("```"):
-        tekst = tekst.strip("`")
-        if tekst.lower().startswith("json"):
-            tekst = tekst[4:]
     start, slutt = tekst.find("{"), tekst.rfind("}")
     if start == -1 or slutt == -1:
         raise ValueError(f"AI svarte ikke med JSON: {tekst[:150]}")
-    return json.loads(tekst[start : slutt + 1])
+    j = json.loads(tekst[start : slutt + 1])
+    beslutning = str(j.get("beslutning", "hopp")).lower()
+    if beslutning not in ("ta", "hopp"):
+        beslutning = "hopp"
+    sikkerhet = str(j.get("sikkerhet", "lav")).lower()
+    return {
+        "status": "svar",
+        "beslutning": beslutning,
+        "sikkerhet": sikkerhet,
+        "begrunnelse": str(j.get("begrunnelse", "")).strip(),
+        "advarsel": str(j.get("advarsel", "")).strip(),
+    }
 
 
-def valider(forslag, pris, a, ai_cfg):
-    """Regelfilter i koden. Returnerer (ok, detaljer/grunn)."""
-    retning = str(forslag.get("retning", "ingen")).lower()
-    if retning not in ("long", "short"):
-        return False, "ingen trade"
-    try:
-        entry, stop, target = (float(forslag[k]) for k in ("entry", "stop", "target"))
-    except (KeyError, TypeError, ValueError):
-        return False, "forkastet: mangler entry/stop/target"
-
-    if retning == "long" and not (stop < entry < target):
-        return False, "forkastet: ugyldig rekkefølge for long"
-    if retning == "short" and not (target < entry < stop):
-        return False, "forkastet: ugyldig rekkefølge for short"
-
-    risiko = abs(entry - stop)
-    gevinst = abs(target - entry)
-    if risiko <= 0:
-        return False, "forkastet: null risiko"
-    if abs(entry - pris) > 1.5 * a:
-        return False, "forkastet: entry for langt fra pris"
-    stop_atr = risiko / a
-    if not (ai_cfg["stop_atr_min"] <= stop_atr <= ai_cfg["stop_atr_maks"]):
-        return False, f"forkastet: stop {stop_atr:.1f} ATR utenfor grensene"
-    rr = gevinst / risiko
-    if rr < ai_cfg["min_rr"]:
-        return False, f"forkastet: R:R {rr:.1f} under {ai_cfg['min_rr']}"
-    return True, {"retning": retning, "entry": entry, "stop": stop, "target": target, "rr": rr}
+def ai_sier_ta(ai_status, cfg, niva="sterk"):
+    """Ingen AI / AI-feil gir 'ta' (du skal ikke gå glipp av signaler fordi AI-en er nede)."""
+    if ai_status["status"] != "svar":
+        return True
+    if niva == "potensiell":
+        krav = SIKKERHET_RANG[(cfg.get("potensielle") or {}).get("min_sikkerhet", "lav")]
+    else:
+        krav = SIKKERHET_RANG[cfg["ai"]["min_sikkerhet"]]
+    return ai_status["beslutning"] == "ta" and SIKKERHET_RANG.get(ai_status["sikkerhet"], 0) >= krav
 
 
 # ----------------------------------------------------------------------------
 # Varsel
 # ----------------------------------------------------------------------------
-HENDELSE_TEKST = {
-    "BRUDD_OPP": "Brudd opp over {nivaa}",
-    "BRUDD_NED": "Brudd ned under {nivaa}",
-    "EMA50_KRYSS_OPP": "Pris krysset OVER EMA50 ({ema50})",
-    "EMA50_KRYSS_NED": "Pris krysset UNDER EMA50 ({ema50})",
-}
-
-
-def hendelse_tekst(h):
-    if h["type"] == "NAER_NIVAA":
-        txt = f'Nær {"støtte" if h["rolle"] == "stotte" else "motstand"} {h["nivaa"]} ({h["touches"]} touch)'
-        if h.get("konfluens_med_ema50"):
-            txt += " – ligger ved EMA50"
-        return txt
-    return HENDELSE_TEKST[h["type"]].format(**h)
-
-
 def ntfy_send(tittel, melding, prioritet=3, tags=None):
     topic = os.environ.get("NTFY_TOPIC")
     if not topic:
@@ -402,64 +760,104 @@ def ntfy_send(tittel, melding, prioritet=3, tags=None):
     r.raise_for_status()
 
 
-def bygg_varsel(res, hendelser, ai_status, cfg):
-    nivaa_txt = " | ".join(hendelse_tekst(h) for h in hendelser)
-    linjer = [
-        f'Pris {fmt(res["pris"])} | EMA50 {fmt(res["ema50"])} | ATR {fmt(res["atr"])}',
-        f'Dagtrend: {res["trend"]["retning"]}',
+def bygg_varsel(res, inst, op, ai_status, tving, ta):
+    h = op["handel"]
+    retn = h["retning"].upper()
+    pre = "[TVUNGET] " if tving else ""
+    pot = op.get("niva", "sterk") == "potensiell"
+    if pot:
+        pre += "POTENSIELL (RISKY) "
+    tittel = f'{pre}{retn} {res["navn"]} ({inst["giring"]}x): {op["beskrivelse"]}'
+    linjer = []
+    if pot:
+        faktor = h.get("risiko_faktor", 1.0) * 100
+        linjer.append(f'RISKY: {op.get("risiko_notat") or "løsere oppsett"}. Risikoen er satt til {faktor:.0f} % av vanlig.')
+    linjer += [
+        f'Entry {fmt(h["entry"])} | Stop {fmt(h["stop"])} ({h["stop_pst"]:.2f} %) | Mål {fmt(h["mal"])}',
+        f'R:R {h["rr_brutto"]:.1f} (etter avgifter {h["rr_netto"]:.1f})',
+        f'Posisjon: {usd(h["ekspo_usd"])} med {inst["giring"]}x giring = margin {usd(h["margin_usd"])}'
+        + (" (tak nådd)" if h["begrenset_av_tak"] else ""),
+        f'Risiko: {usd(h["risiko_usd"])} ({h["risiko_pst_konto"]:.2f} % av konto, '
+        f'{h["dagstap_andel_pst"]:.0f} % av dagstap-grensen) | Mulig gevinst: {usd(h["gevinst_usd"])}',
+        f'4t-trend: {res["trend4t"]["retning"]} | EMA50 1t {fmt(res["ema1h"])} | ATR 1t {fmt(res["atr1h"])}',
     ]
-    for h in hendelser:
-        linjer.append("• " + hendelse_tekst(h))
+    if h["advarsler"]:
+        linjer.append("Kodens advarsler: " + "; ".join(h["advarsler"]))
     prioritet, tags = 3, ["bell"]
-    if ai_status is None:
+    if ai_status["status"] == "ikke_brukt":
         linjer.append("AI: ikke brukt")
-    elif ai_status["ok"]:
-        d = ai_status["detaljer"]
-        f = ai_status["forslag"]
-        linjer.append(
-            f'AI: {d["retning"].upper()} entry {fmt(d["entry"])} / stop {fmt(d["stop"])} / '
-            f'mål {fmt(d["target"])} (R:R {d["rr"]:.1f}, {f.get("sikkerhet", "?")})'
-        )
-        linjer.append(str(f.get("begrunnelse", "")))
         prioritet = 4
-        tags = ["chart_with_upwards_trend" if d["retning"] == "long" else "chart_with_downwards_trend"]
+    elif ai_status["status"] == "feil":
+        linjer.append("AI: utilgjengelig akkurat nå, vurder selv")
+        prioritet = 4
     else:
-        linjer.append(f'AI: {ai_status["detaljer"]}')
-        begr = ai_status.get("forslag", {}).get("begrunnelse")
-        if begr:
-            linjer.append(str(begr))
-    tittel = f'{res["navn"]}: {hendelse_tekst(hendelser[0])}'
+        ord_ = "TA" if ai_status["beslutning"] == "ta" else "HOPP"
+        sik = "høy" if ai_status["sikkerhet"] in ("hoy", "høy") else ai_status["sikkerhet"]
+        linjer.append(f'AI: {ord_} ({sik}) – {ai_status["begrunnelse"]}')
+        if ai_status["advarsel"]:
+            linjer.append("Advarsel: " + ai_status["advarsel"])
+        if ta:
+            prioritet = 4
+        else:
+            prioritet = 2
+    if ta:
+        tags = ["chart_with_upwards_trend" if h["retning"] == "long" else "chart_with_downwards_trend"]
+    if pot:
+        prioritet = min(prioritet, 3)  # risky signaler får aldri høyeste prioritet
+        tags = ["warning"] + tags if ta else ["warning"]
     return tittel, "\n".join(linjer), prioritet, tags
 
 
-def logg(res, hendelser, ai_status, notifisert):
+LOGG_KOLONNER = [
+    "tid_utc", "epoch", "instrument", "coin", "retning", "type", "entry", "stop", "mal",
+    "rr_netto", "ekspo_usd", "margin_usd", "risiko_usd", "avgift_usd", "ai_beslutning",
+    "ai_sikkerhet", "ai_begrunnelse", "sendt", "niva",
+]
+
+
+def sikre_loggformat():
+    """Eldre signaler.csv (uten niva-kolonne) oppgraderes: gamle rader regnes som 'sterk'."""
+    if not os.path.exists(LOGG_FIL):
+        return
+    with open(LOGG_FIL, newline="", encoding="utf-8") as f:
+        rader = list(csv.reader(f))
+    if not rader or "niva" in rader[0]:
+        return
+    rader[0] = rader[0] + ["niva"]
+    rader[1:] = [r + ["sterk"] for r in rader[1:]]
+    with open(LOGG_FIL, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(rader)
+
+
+def logg(res, inst, op, ai_status, sendt):
+    sikre_loggformat()
     ny = not os.path.exists(LOGG_FIL)
+    h = op["handel"]
     with open(LOGG_FIL, "a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if ny:
-            w.writerow(
-                ["tid_utc", "instrument", "pris", "ema50", "hendelser", "ai_retning", "entry", "stop",
-                 "target", "rr", "sikkerhet", "gyldig", "begrunnelse", "notifisert"]
-            )
-        forslag = (ai_status or {}).get("forslag", {}) or {}
-        d = (ai_status or {}).get("detaljer")
-        gyldig = bool(ai_status and ai_status["ok"])
+            w.writerow(LOGG_KOLONNER)
         w.writerow(
             [
                 datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
+                int(time.time()),
                 res["navn"],
-                fmt(res["pris"]),
-                fmt(res["ema50"]),
-                "; ".join(h["type"] for h in hendelser),
-                forslag.get("retning", ""),
-                forslag.get("entry", ""),
-                forslag.get("stop", ""),
-                forslag.get("target", ""),
-                f'{d["rr"]:.2f}' if gyldig else "",
-                forslag.get("sikkerhet", ""),
-                gyldig,
-                str(forslag.get("begrunnelse", "")).replace("\n", " "),
-                notifisert,
+                inst["coin"],
+                h["retning"],
+                op["typ"],
+                fmt(h["entry"]),
+                fmt(h["stop"]),
+                fmt(h["mal"]),
+                f'{h["rr_netto"]:.2f}',
+                f'{h["ekspo_usd"]:.0f}',
+                f'{h["margin_usd"]:.0f}',
+                f'{h["risiko_usd"]:.2f}',
+                f'{h["avgift_usd"]:.2f}',
+                ai_status.get("beslutning", ai_status["status"]),
+                ai_status.get("sikkerhet", ""),
+                str(ai_status.get("begrunnelse", "")).replace("\n", " "),
+                sendt,
+                op.get("niva", "sterk"),
             ]
         )
 
@@ -468,26 +866,41 @@ def logg(res, hendelser, ai_status, notifisert):
 # Hovedløp
 # ----------------------------------------------------------------------------
 def hent_og_analyser(inst, cfg):
-    a_cfg = cfg["analyse"]
-    c4 = hent_candles(inst["coin"], cfg["tidsramme"], a_cfg["antall_candles"])
+    a = cfg["analyse"]
+    c15 = hent_candles(inst["coin"], "15m", a["candles_15m"])
+    c1h = hent_candles(inst["coin"], "1h", a["candles_1t"])
     try:
-        c1d = hent_candles(inst["coin"], cfg["trend_tidsramme"], 150)
+        c4h = hent_candles(inst["coin"], "4h", a["candles_4t"])
     except Exception as e:  # noqa: BLE001
-        print(f'[{inst["navn"]}] Fikk ikke daglige candles, kjører uten dagtrend: {e}')
-        c1d = None
-    return analyser(inst["navn"], c4, c1d, cfg)
+        print(f'[{inst["navn"]}] Fikk ikke 4t-candles, kjører uten 4t-trend: {e}')
+        c4h = None
+    return analyser(inst, c15, c1h, c4h, cfg)
 
 
-def kjor(cfg, torr=False):
+def kjor(cfg, torr=False, tving=False, kun=None):
     state = les_state()
-    cooldown = cfg["analyse"]["cooldown_timer"]
+    cooldown = cfg["analyse"]["cooldown_minutter"] * 60
+    maks_dag = cfg["analyse"]["maks_signaler_per_dag"]
     modus = cfg["varsel"]["modus"]
     ai_aktiv = cfg["ai"]["aktiv"] and not torr
-    feil = []
-    antall_sendt = 0
+    idag = dato_oslo()
+    pot_maks = (cfg.get("potensielle") or {}).get("maks_per_dag", 4)
+    feil, forsokt, antall_sendt = [], 0, 0
 
-    for inst in cfg["instrumenter"]:
+    instrumenter = cfg["instrumenter"]
+    if kun:
+        instrumenter = [i for i in instrumenter if i["navn"].upper() == kun.upper()]
+        if not instrumenter:
+            valg = ", ".join(i["navn"] for i in cfg["instrumenter"])
+            print(f"Fant ikke instrumentet «{kun}». Tilgjengelige: {valg}")
+            return 1
+
+    for inst in instrumenter:
         navn = inst["navn"]
+        if not tving and not marked_apent(inst, cfg):
+            print(f"{navn}: aksjemarkedet utenfor vinduet, hoppet over")
+            continue
+        forsokt += 1
         try:
             res = hent_og_analyser(inst, cfg)
         except Exception as e:  # noqa: BLE001
@@ -495,53 +908,209 @@ def kjor(cfg, torr=False):
             feil.append(navn)
             continue
 
-        nye = filtrer_nye(res, state, cooldown)
-        status = (
-            f'{navn}: pris {fmt(res["pris"])}, EMA50 {fmt(res["ema50"])}, '
-            f'hendelser {len(res["hendelser"])}, nye {len(nye)}'
+        oppsett, avvist = finn_oppsett(res, inst, cfg)
+        pot, pot_avvist = finn_potensielle(res, inst, cfg)
+        oppsett = oppsett + pot
+        avvist = avvist + pot_avvist
+        print(
+            f'{navn}: pris {fmt(res["pris"])}, 4t-trend {res["trend4t"]["retning"]}, '
+            f'EMA50 1t {fmt(res["ema1h"])}, ATR 1t {res["atr1h"] / res["pris"] * 100:.2f} %, '
+            f"oppsett {len(oppsett) - len(pot)} (+{len(pot)} potensielle)"
         )
-        print(status)
-        if not nye:
-            continue
+        if torr or tving:
+            for t in avvist:
+                print("   · ", t)
+        if tving and not oppsett:
+            oppsett = [manuelt_oppsett(res, inst, cfg)]
 
-        hendelser = [h for _, h in nye]
+        kandidater = []
+        for op in oppsett:
+            k = nokkel(res, op)
+            sist = state["sendt"].get(k)
+            if tving or sist is None or time.time() - sist >= cooldown:
+                kandidater.append((k, op))
+        if not kandidater:
+            continue
+        # sterke oppsett går foran potensielle; innenfor samme nivå vinner best R:R etter avgifter
+        k, op = max(
+            kandidater,
+            key=lambda x: (x[1].get("niva", "sterk") == "sterk", x[1]["handel"]["rr_netto"]),
+        )
+        h = op["handel"]
+        niva = op.get("niva", "sterk")
+        dagnokkel = idag if niva == "sterk" else idag + "|pot"
+        dagsgrense = maks_dag if niva == "sterk" else pot_maks
+        antall_idag = state["dag"].get(dagnokkel, 0)
+
         if torr:
-            for h in hendelser:
-                print("   ->", hendelse_tekst(h))
+            print(
+                f'   -> [{niva}] {h["retning"].upper()} {op["beskrivelse"]}: entry {fmt(h["entry"])}, stop {fmt(h["stop"])}, '
+                f'mål {fmt(h["mal"])}, R:R {h["rr_netto"]:.1f}, posisjon {usd(h["ekspo_usd"])} '
+                f'({inst["giring"]}x, margin {usd(h["margin_usd"])}), risiko {usd(h["risiko_usd"])}'
+            )
             continue
 
-        ai_status = None
+        if not tving and antall_idag >= dagsgrense:
+            print(f"   {navn}: dagens grense på {dagsgrense} {niva}e signaler er nådd, hoppet over")
+            continue
+
+        ai_status = {"status": "ikke_brukt"}
         if ai_aktiv:
             try:
-                forslag = spor_ai(res, cfg)
-                ok, detaljer = valider(forslag, res["pris"], res["atr"], cfg["ai"])
-                ai_status = {"ok": ok, "detaljer": detaljer, "forslag": forslag}
+                ai_status = spor_ai(res, inst, op, cfg)
+                print(f'   AI: {ai_status["beslutning"]} ({ai_status["sikkerhet"]}): {ai_status["begrunnelse"]}')
             except Exception as e:  # noqa: BLE001
-                print(f"[{navn}] AI-feil (sender varsel uten AI): {e}")
-                ai_status = None
+                print(f"[{navn}] AI-feil (sender oppsettet uten AI-vurdering): {e}")
+                ai_status = {"status": "feil"}
 
-        send = modus == "alle" or (ai_status is not None and ai_status["ok"])
+        ta = ai_sier_ta(ai_status, cfg, niva)
+        send = tving or ta or modus == "alle"
+        suksess = True
         if send:
-            tittel, melding, prio, tags = bygg_varsel(res, hendelser, ai_status, cfg)
+            tittel, melding, prio, tags = bygg_varsel(res, inst, op, ai_status, tving, ta)
             try:
                 ntfy_send(tittel, melding, prio, tags)
                 antall_sendt += 1
-                for k, _ in nye:
-                    state["sendt"][k] = time.time()
+                if ta and not tving:
+                    state["dag"][dagnokkel] = antall_idag + 1
             except Exception as e:  # noqa: BLE001
                 print(f"[{navn}] FEIL ved ntfy: {e}")
                 feil.append(navn)
-        else:
-            # ikke et gyldig signal i "kun_signal"-modus: marker som sett så vi ikke spør AI om igjen hele tiden
-            for k, _ in nye:
-                state["sendt"][k] = time.time()
-        logg(res, hendelser, ai_status, send)
+                suksess = False
+        if not tving:
+            if suksess:
+                # alle oppsett for dette instrumentet settes i cooldown, ikke bare det beste,
+                # ellers ville et alternativt oppsett utløst nytt AI-kall og varsel fem minutter senere
+                for kk, _ in kandidater:
+                    state["sendt"][kk] = time.time()
+            logg(res, inst, op, ai_status, send and suksess)
 
     lagre_state(state)
     print(f"Ferdig. Varsler sendt: {antall_sendt}. Feil: {len(feil)} {feil if feil else ''}")
-    return 1 if len(feil) == len(cfg["instrumenter"]) else 0
+    return 1 if (forsokt > 0 and len(feil) >= forsokt) else 0
 
 
+# ----------------------------------------------------------------------------
+# Evaluering av tidligere signaler
+# ----------------------------------------------------------------------------
+def evaluer(cfg):
+    if not os.path.exists(LOGG_FIL):
+        print("Ingen signaler logget ennå (signaler.csv finnes ikke).")
+        return 0
+    with open(LOGG_FIL, encoding="utf-8") as f:
+        rader = list(csv.DictReader(f))
+    if not rader:
+        print("Ingen signaler logget ennå.")
+        return 0
+
+    maks_timer = cfg["analyse"].get("evaluer_maks_timer", 24)
+    naa_ms = int(time.time() * 1000)
+    cache = {}
+    ut = []
+    for r in rader:
+        try:
+            epoch_ms = int(r["epoch"]) * 1000
+            coin = r["coin"]
+            retning = r["retning"]
+            entry, stop, mal = float(r["entry"]), float(r["stop"]), float(r["mal"])
+            risiko_usd, avgift_usd = float(r["risiko_usd"]), float(r["avgift_usd"])
+        except (KeyError, ValueError):
+            continue
+        if coin not in cache:
+            tidligste = min(int(x["epoch"]) for x in rader if x["coin"] == coin) * 1000
+            antall = min(4900, int((naa_ms - tidligste) / INTERVALL_MS["15m"]) + 8)
+            try:
+                cache[coin] = hent_candles(coin, "15m", antall)
+            except Exception as e:  # noqa: BLE001
+                print(f"Kunne ikke hente candles for {coin}: {e}")
+                cache[coin] = None
+        candles = cache[coin]
+        if not candles:
+            continue
+
+        sign = 1 if retning == "long" else -1
+        start = (epoch_ms // INTERVALL_MS["15m"] + 1) * INTERVALL_MS["15m"]
+        slutt = start + maks_timer * 3_600_000
+        resultat, siste_close = None, None
+        for c in candles:
+            if c["t"] < start:
+                continue
+            if c["t"] >= slutt or c["t"] + INTERVALL_MS["15m"] > naa_ms:
+                break
+            siste_close = c["c"]
+            traff_stop = c["l"] <= stop if sign == 1 else c["h"] >= stop
+            traff_mal = c["h"] >= mal if sign == 1 else c["l"] <= mal
+            if traff_stop:  # begge i samme candle regnes konservativt som stop
+                resultat = "stop"
+                break
+            if traff_mal:
+                resultat = "mal"
+                break
+        if resultat is None:
+            resultat = "utlopt" if naa_ms >= slutt else "pagar"
+
+        risiko_pris = abs(entry - stop)
+        if resultat == "mal":
+            rr = abs(mal - entry) / risiko_pris
+        elif resultat == "stop":
+            rr = -1.0
+        elif resultat == "utlopt":
+            rr = sign * ((siste_close if siste_close is not None else entry) - entry) / risiko_pris
+        else:
+            rr = None
+        r_netto = None if rr is None else rr - (avgift_usd / risiko_usd if risiko_usd else 0)
+        ut.append(
+            {
+                "tid_utc": r["tid_utc"],
+                "instrument": r["instrument"],
+                "retning": retning,
+                "type": r["type"],
+                "niva": r.get("niva") or "sterk",
+                "ai_beslutning": r["ai_beslutning"],
+                "resultat": resultat,
+                "r_netto": "" if r_netto is None else f"{r_netto:.2f}",
+                "usd": "" if r_netto is None else f"{r_netto * risiko_usd:.2f}",
+            }
+        )
+
+    with open(RESULTAT_FIL, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(
+            f,
+            fieldnames=["tid_utc", "instrument", "retning", "type", "niva", "ai_beslutning", "resultat", "r_netto", "usd"],
+        )
+        w.writeheader()
+        w.writerows(ut)
+
+    def sammendrag(navn, rader_):
+        ferdige = [x for x in rader_ if x["r_netto"] != ""]
+        if not ferdige:
+            print(f"{navn:<14} ingen ferdige signaler ennå")
+            return
+        vinn = sum(1 for x in ferdige if x["resultat"] == "mal")
+        snitt = sum(float(x["r_netto"]) for x in ferdige) / len(ferdige)
+        sum_usd = sum(float(x["usd"]) for x in ferdige)
+        print(
+            f"{navn:<14} n={len(ferdige):<3} treff {vinn / len(ferdige) * 100:3.0f} %  "
+            f"snitt {snitt:+.2f} R  sum {sum_usd:+.0f} USD"
+        )
+
+    print("== EVALUERING (maks holdetid " + str(maks_timer) + " t, avgifter trukket fra) ==")
+    sammendrag("Alle", ut)
+    for gruppe in sorted({x["niva"] for x in ut}):
+        sammendrag(f"Nivå {gruppe}", [x for x in ut if x["niva"] == gruppe])
+    for gruppe in sorted({x["ai_beslutning"] for x in ut}):
+        sammendrag(f"AI={gruppe}", [x for x in ut if x["ai_beslutning"] == gruppe])
+    for navn in sorted({x["instrument"] for x in ut}):
+        sammendrag(navn, [x for x in ut if x["instrument"] == navn])
+    pagar = sum(1 for x in ut if x["resultat"] == "pagar")
+    if pagar:
+        print(f"({pagar} signaler pågår fortsatt og er ikke med i tallene)")
+    return 0
+
+
+# ----------------------------------------------------------------------------
+# Test
+# ----------------------------------------------------------------------------
 def test(cfg):
     print("== TEST ==")
     ok_alle = True
@@ -549,9 +1118,8 @@ def test(cfg):
         try:
             res = hent_og_analyser(inst, cfg)
             print(
-                f'OK   {inst["navn"]:<6} ({inst["coin"]}): pris {fmt(res["pris"])}, '
-                f'EMA50 {fmt(res["ema50"])}, nivåer over/under: {len(res["nivaa_over"])}/{len(res["nivaa_under"])}, '
-                f'dagtrend {res["trend"]["retning"]}'
+                f'OK   {inst["navn"]:<6} ({inst["coin"]}, {inst["giring"]}x): pris {fmt(res["pris"])}, '
+                f'EMA50 1t {fmt(res["ema1h"])}, nivåer {len(res["nivaaer"])}, 4t-trend {res["trend4t"]["retning"]}'
             )
         except Exception as e:  # noqa: BLE001
             ok_alle = False
@@ -590,12 +1158,17 @@ def test(cfg):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--test", action="store_true", help="sjekk oppsettet og send testvarsel")
-    p.add_argument("--torr", action="store_true", help="analyser uten å sende varsel eller bruke AI")
+    p.add_argument("--torr", action="store_true", help="vis oppsett uten å sende varsel eller bruke AI")
+    p.add_argument("--tving", action="store_true", help="tving analyse + AI + varsel nå, selv uten oppsett")
+    p.add_argument("--instrument", default="", help="begrens --tving/--torr til ett instrument, f.eks. TSLA")
+    p.add_argument("--evaluer", action="store_true", help="mål utfallet av tidligere signaler")
     args = p.parse_args()
     cfg = les_config()
     if args.test:
         sys.exit(test(cfg))
-    sys.exit(kjor(cfg, torr=args.torr))
+    if args.evaluer:
+        sys.exit(evaluer(cfg))
+    sys.exit(kjor(cfg, torr=args.torr, tving=args.tving, kun=args.instrument or None))
 
 
 if __name__ == "__main__":
