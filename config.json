@@ -1,0 +1,33 @@
+{
+  "instrumenter": [
+    {"navn": "TSLA", "coin": "xyz:TSLA"},
+    {"navn": "NVDA", "coin": "xyz:NVDA"},
+    {"navn": "AMZN", "coin": "xyz:AMZN"},
+    {"navn": "SPCX", "coin": "xyz:SPCX"},
+    {"navn": "BTC", "coin": "BTC"},
+    {"navn": "SOL", "coin": "SOL"},
+    {"navn": "SUI", "coin": "SUI"}
+  ],
+  "tidsramme": "4h",
+  "trend_tidsramme": "1d",
+  "analyse": {
+    "antall_candles": 250,
+    "pivot_k": 3,
+    "min_touches": 2,
+    "klynge_toleranse_atr": 0.5,
+    "naer_nivaa_atr": 0.35,
+    "konfluens_atr": 0.5,
+    "cooldown_timer": 8
+  },
+  "ai": {
+    "aktiv": true,
+    "modell": "claude-haiku-5-5",
+    "antall_candles_til_ai": 60,
+    "min_rr": 2.0,
+    "stop_atr_min": 0.5,
+    "stop_atr_maks": 3.0
+  },
+  "varsel": {
+    "modus": "alle"
+  }
+}
