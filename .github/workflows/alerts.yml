@@ -1,1 +1,63 @@
+name: Trading-varsler
 
+on:
+  schedule:
+    # Hvert 30. minutt. Rare minutter (7 og 37) gir mindre forsinkelse enn :00 og :30.
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      modus:
+        description: "Hva skal kjøres?"
+        type: choice
+        default: "vanlig"
+        options:
+          - vanlig
+          - test
+          - torr
+
+permissions:
+  contents: write
+
+concurrency:
+  group: trading-varsler
+  cancel-in-progress: false
+
+jobs:
+  kjor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Installer avhengigheter
+        run: pip install -r requirements.txt
+
+      - name: Kjør analyse
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          case "${{ github.event.inputs.modus }}" in
+            test) python alerts.py --test ;;
+            torr) python alerts.py --torr ;;
+            *)    python alerts.py ;;
+          esac
+
+      - name: Lagre tilstand og signallogg
+        if: always()
+        run: |
+          git config user.name "varsel-bot"
+          git config user.email "varsel-bot@users.noreply.github.com"
+          for f in state.json signals.csv; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "Oppdater tilstand og signallogg"
+            git pull --rebase --autostash
+            git push
+          fi
