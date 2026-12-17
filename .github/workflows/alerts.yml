@@ -2,8 +2,8 @@ name: Trading-varsler
 
 on:
   schedule:
-    # Hvert 30. minutt. Rare minutter (7 og 37) gir mindre forsinkelse enn :00 og :30.
-    - cron: "7,37 * * * *"
+    # Hvert 5. minutt (minutt 3, 8, 13 ...). GitHub kan forsinke kjøringer noen minutter.
+    - cron: "3-58/5 * * * *"
   workflow_dispatch:
     inputs:
       modus:
@@ -14,6 +14,12 @@ on:
           - vanlig
           - test
           - torr
+          - tving
+          - evaluer
+      instrument:
+        description: "Kun for tving/torr: ett instrument, f.eks. TSLA (tomt = alle)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -41,11 +47,15 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          MODUS: ${{ github.event.inputs.modus }}
+          INSTRUMENT: ${{ github.event.inputs.instrument }}
         run: |
-          case "${{ github.event.inputs.modus }}" in
-            test) python alerts.py --test ;;
-            torr) python alerts.py --torr ;;
-            *)    python alerts.py ;;
+          case "$MODUS" in
+            test)    python alerts.py --test ;;
+            torr)    python alerts.py --torr ${INSTRUMENT:+--instrument "$INSTRUMENT"} ;;
+            tving)   python alerts.py --tving ${INSTRUMENT:+--instrument "$INSTRUMENT"} ;;
+            evaluer) python alerts.py --evaluer ;;
+            *)       python alerts.py ;;
           esac
 
       - name: Lagre tilstand og signallogg
@@ -53,7 +63,7 @@ jobs:
         run: |
           git config user.name "varsel-bot"
           git config user.email "varsel-bot@users.noreply.github.com"
-          for f in state.json signals.csv; do
+          for f in state.json signaler.csv resultater.csv; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
           if ! git diff --cached --quiet; then
