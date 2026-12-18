@@ -109,5 +109,16 @@
     "_kommentar": "GOD MULIGHET-merke på de beste sterke oppsettene: AI sier ta med minst denne sikkerheten, kodens risikofaktor er Lav og AI ikke sier Høy risiko.",
     "aktiv": true,
     "min_sikkerhet": "hoy"
+  },
+  "trendfilter": {
+    "_kommentar": "Filter for sterke oppsett. krav_1t: med | ikke_mot | av. krav_15m: bekreftelse | med | av. Potensielle stoppes ikke, men får høyere risikofaktor.",
+    "aktiv": true,
+    "krav_1t": "med",
+    "krav_15m": "bekreftelse"
+  },
+  "dagsrapport": {
+    "_kommentar": "Sender ett varsel per dag med resultatet hvis alle sendte signaler var tatt (paper trade, etter avgifter). tid = Oslo-tid.",
+    "aktiv": true,
+    "tid": "23:30"
   }
 }
