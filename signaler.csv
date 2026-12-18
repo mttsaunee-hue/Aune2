@@ -21,3 +21,4 @@ tid_utc,epoch,instrument,coin,retning,type,entry,stop,mal,rr_netto,ekspo_usd,mar
 2026-12-18 10:19,1797589183,BTC,BTC,short,PULLBACK,44284.0,44535.2,43670.0,1.97,4408,882,25.00,3.97,feil,,,True,sterk,Middels,,False
 2026-12-18 18:55,1797620147,NVDA,xyz:NVDA,long,TIDLIG,138.97,138.259,143.82,5.65,2442,1221,12.50,2.20,hopp,middels,Potensielt TIDLIG oppsett uten bekreftelse; volumet avtar og siste candles viser ingen tydelig avvisning.,False,potensiell,Middels,hoy,False
 2026-12-18 18:55,1797620153,BTC,BTC,long,MOT_TREND,45754.0,45506.9,46239.2,1.54,2315,463,12.50,2.08,hopp,hoy,"Mot 4t-nedtrend, målet ligger rett under sterk motstand, og støtten er ikke bekreftet.",False,potensiell,Høy,hoy,False
+2026-12-18 19:00,1797620413,NVDA,xyz:NVDA,long,PULLBACK,139.26,138.279,143.82,4.01,2500,1250,17.61,2.25,ta,middels,"Pullback til sterkt nivå i opptrend, pris holder over 138.75 og løper ikke fra sonen.",True,sterk,Lav,middels,False
