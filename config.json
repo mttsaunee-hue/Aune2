@@ -51,6 +51,30 @@
       "coin": "SUI",
       "giring": 2,
       "type": "krypto"
+    },
+    {
+      "navn": "SP500",
+      "coin": "xyz:SP500",
+      "giring": 2,
+      "type": "aksje"
+    },
+    {
+      "navn": "MSFT",
+      "coin": "xyz:MSFT",
+      "giring": 2,
+      "type": "aksje"
+    },
+    {
+      "navn": "MU",
+      "coin": "xyz:MU",
+      "giring": 2,
+      "type": "aksje"
+    },
+    {
+      "navn": "HYPE",
+      "coin": "HYPE",
+      "giring": 2,
+      "type": "krypto"
     }
   ],
   "tid": {
@@ -117,8 +141,13 @@
     "krav_15m": "bekreftelse"
   },
   "dagsrapport": {
-    "_kommentar": "Sender ett varsel per dag med resultatet hvis alle sendte signaler var tatt (paper trade, etter avgifter). tid = Oslo-tid.",
+    "_kommentar": "Dagsrapport hver kveld kl. tid (Oslo) med resultatet hvis alle sendte signaler var tatt. Søndag kommer også ukesrapport med statistikk (trend/volum-grupper).",
     "aktiv": true,
-    "tid": "23:30"
+    "tid": "23:30",
+    "ukesrapport_sondag": true
+  },
+  "marked": {
+    "_kommentar": "Markedstrend som kun logges (stopper ingen signaler ennå). Krypto måles mot BTC, aksjer mot Nasdaq-100-perpen.",
+    "nasdaq_coin": "xyz:XYZ100"
   }
 }
