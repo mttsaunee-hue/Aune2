@@ -20,6 +20,7 @@ Bruk:
   python alerts.py --tving            # tvinger analyse + AI + varsel nå, selv uten oppsett
   python alerts.py --tving --instrument TSLA
   python alerts.py --dagsrapport      # sender dagens paper-trade-resultat på ntfy
+  python alerts.py --melding "tekst" --tittel "Oppdatering"   # egen melding til ntfy
   python alerts.py --ukesrapport      # sender siste 7 dagers statistikk på ntfy (+ resultater.csv)
   python alerts.py --evaluer          # all historikk i loggen + resultater.csv, ingen ntfy
 
@@ -1471,6 +1472,17 @@ def ukesrapport(cfg, send=True):
     return 0
 
 
+def send_melding(tekst, tittel="Melding"):
+    """Sender en egen fritekstmelding til ntfy (oppdateringer, beskjeder osv.)."""
+    tekst = (tekst or "").strip()
+    if not tekst:
+        print("Ingen tekst å sende. Fyll ut feltet «melding».")
+        return 1
+    ntfy_send((tittel or "Melding").strip()[:100], tekst[:3500], 3, ["speech_balloon"])
+    print(f"Melding sendt: {tekst[:80]}")
+    return 0
+
+
 def evaluer(cfg):
     rader = les_logg()
     if not rader:
@@ -1560,6 +1572,8 @@ def main():
     p.add_argument("--tving", action="store_true", help="tving analyse + AI + varsel nå, selv uten oppsett")
     p.add_argument("--instrument", default="", help="begrens --tving/--torr til ett instrument, f.eks. TSLA")
     p.add_argument("--evaluer", action="store_true", help="mål utfallet av tidligere signaler")
+    p.add_argument("--melding", default=None, help="send en egen melding til ntfy")
+    p.add_argument("--tittel", default="", help="tittel til --melding")
     p.add_argument("--ukesrapport", action="store_true", help="send siste 7 dagers statistikk på ntfy")
     p.add_argument("--dagsrapport", action="store_true", help="send dagens paper-trade-resultat på ntfy nå")
     args = p.parse_args()
@@ -1568,6 +1582,8 @@ def main():
         sys.exit(test(cfg))
     if args.evaluer:
         sys.exit(evaluer(cfg))
+    if args.melding is not None:
+        sys.exit(send_melding(args.melding, args.tittel or "Melding"))
     if args.ukesrapport:
         sys.exit(ukesrapport(cfg))
     if args.dagsrapport:
