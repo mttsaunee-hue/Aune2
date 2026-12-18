@@ -13,12 +13,11 @@ on:
         options:
           - vanlig
           - test
-          - torr
           - tving
-          - evaluer
           - dagsrapport
+          - ukesrapport
       instrument:
-        description: "Kun for tving/torr: ett instrument, f.eks. TSLA (tomt = alle)"
+        description: "Kun for tving: ett instrument, f.eks. TSLA (tomt = alle)"
         required: false
         default: ""
 
@@ -53,10 +52,9 @@ jobs:
         run: |
           case "$MODUS" in
             test)    python alerts.py --test ;;
-            torr)    python alerts.py --torr ${INSTRUMENT:+--instrument "$INSTRUMENT"} ;;
             tving)   python alerts.py --tving ${INSTRUMENT:+--instrument "$INSTRUMENT"} ;;
-            evaluer) python alerts.py --evaluer ;;
             dagsrapport) python alerts.py --dagsrapport ;;
+            ukesrapport) python alerts.py --ukesrapport ;;
             *)       python alerts.py ;;
           esac
 
