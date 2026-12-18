@@ -18,3 +18,4 @@ tid_utc,epoch,instrument,coin,retning,type,entry,stop,mal,rr_netto,ekspo_usd,mar
 2026-12-18 04:30,1797568216,SOL,SOL,short,TIDLIG,55.657,56.1408,54.659,1.78,1438,719,12.50,1.29,feil,,,True,potensiell,Høy,,False
 2026-12-18 06:56,1797576998,SOL,SOL,short,PULLBACK,55.746,56.0715,54.659,2.76,2500,1250,14.60,2.25,feil,,,True,sterk,Lav,,False
 2026-12-18 08:49,1797583747,NVDA,xyz:NVDA,long,PULLBACK,134.92,134.043,137.55,2.51,2500,1250,16.26,2.25,feil,,,True,sterk,Lav,,False
+2026-12-18 10:19,1797589183,BTC,BTC,short,PULLBACK,44284.0,44535.2,43670.0,1.97,4408,882,25.00,3.97,feil,,,True,sterk,Middels,,False
