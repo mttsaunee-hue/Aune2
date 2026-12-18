@@ -70,6 +70,16 @@ def dato_oslo():
     return datetime.now(ZoneInfo("Europe/Oslo")).strftime("%Y-%m-%d")
 
 
+def feiltekst(e, maks=200):
+    """Kort, ryddig feilmelding. Skjuler alt som ligner en API-nøkkel."""
+    import re
+
+    t = f"{type(e).__name__}: {e}"
+    t = re.sub(r"sk-[A-Za-z0-9_\-]{6,}", "***", t)
+    t = " ".join(t.split())
+    return t[:maks]
+
+
 def post_json(url, payload, forsok=3, timeout=20):
     siste_feil = None
     for i in range(forsok):
@@ -718,15 +728,18 @@ def spor_ai(res, inst, op, cfg):
     klient = anthropic.Anthropic()  # leser ANTHROPIC_API_KEY fra miljøet
     svar = klient.messages.create(
         model=ai["modell"],
-        max_tokens=500,
+        max_tokens=1500,
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": json.dumps(pakke, ensure_ascii=False)}],
     )
     tekst = "".join(b.text for b in svar.content if getattr(b, "type", "") == "text").strip()
     start, slutt = tekst.find("{"), tekst.rfind("}")
     if start == -1 or slutt == -1:
-        raise ValueError(f"AI svarte ikke med JSON: {tekst[:150]}")
-    j = json.loads(tekst[start : slutt + 1])
+        blokker = ",".join(getattr(b, "type", "?") for b in svar.content) or "ingen"
+        raise ValueError(
+            f"AI svarte ikke med JSON (stop_reason={getattr(svar, 'stop_reason', '?')}, blokker={blokker}): {tekst[:150]}"
+        )
+    j = json.loads(tekst[start : slutt + 1], strict=False)
     beslutning = str(j.get("beslutning", "hopp")).lower()
     if beslutning not in ("ta", "hopp"):
         beslutning = "hopp"
@@ -845,7 +858,7 @@ def bygg_varsel(res, inst, op, ai_status, tving, ta, cfg=None):
             tekst = ai_status["begrunnelse"].strip()
             linjer.append(forste + (f" – {tekst}" if tekst else ""))
         elif ai_status.get("status") == "feil":
-            linjer.append("AI: utilgjengelig, vurder selv")
+            linjer.append("AI: utilgjengelig, vurder selv" + (f" ({ai_status['feil'][:90]})" if ai_status.get("feil") else ""))
     prioritet = 3 if (pot or not ta) else 4
     if not ta:
         prioritet = 2
@@ -910,7 +923,7 @@ def logg(res, inst, op, ai_status, sendt):
                 f'{h["avgift_usd"]:.2f}',
                 ai_status.get("beslutning", ai_status["status"]),
                 ai_status.get("sikkerhet", ""),
-                str(ai_status.get("begrunnelse", "")).replace("\n", " "),
+                str(ai_status.get("begrunnelse", "") or ai_status.get("feil", "")).replace("\n", " "),
                 sendt,
                 op.get("niva", "sterk"),
                 op.get("risikofaktor", ""),
@@ -1018,8 +1031,9 @@ def kjor(cfg, torr=False, tving=False, kun=None):
                 ai_status = spor_ai(res, inst, op, cfg)
                 print(f'   AI: {ai_status["beslutning"]} ({ai_status["sikkerhet"]}): {ai_status["begrunnelse"]}')
             except Exception as e:  # noqa: BLE001
-                print(f"[{navn}] AI-feil (sender oppsettet uten AI-vurdering): {e}")
-                ai_status = {"status": "feil"}
+                melding = feiltekst(e)
+                print(f"[{navn}] AI-feil (sender oppsettet uten AI-vurdering): {melding}")
+                ai_status = {"status": "feil", "feil": melding}
 
         ta = ai_sier_ta(ai_status, cfg, niva)
         op["risikofaktor"] = risikonivaa(res, op, ai_status)
@@ -1216,10 +1230,26 @@ def test(cfg):
                 max_tokens=20,
                 messages=[{"role": "user", "content": "Svar med ordet OK."}],
             )
-            print(f"OK   AI ({cfg['ai']['modell']}): svarte «{r.content[0].text.strip()[:20]}»")
+            print(f"OK   AI enkelt kall ({cfg['ai']['modell']}): svarte «{r.content[0].text.strip()[:20]}»")
         except Exception as e:  # noqa: BLE001
             ok_alle = False
-            print(f"FEIL AI: {e}")
+            print(f"FEIL AI enkelt kall (nøkkel, saldo eller modellnavn): {feiltekst(e, 600)}")
+        # fullt kall med ekte data, nøyaktig som ved et signal
+        try:
+            inst = cfg["instrumenter"][0]
+            res = hent_og_analyser(inst, cfg)
+            op = manuelt_oppsett(res, inst, cfg)
+            svar = spor_ai(res, inst, op, cfg)
+            print(
+                f"OK   AI fullt kall ({inst['navn']}): {svar['beslutning']}, sikkerhet {svar['sikkerhet']}, "
+                f"risiko {svar['risiko'] or '-'}: {svar['begrunnelse']}"
+            )
+        except Exception as e:  # noqa: BLE001
+            ok_alle = False
+            print(f"FEIL AI fullt kall (prompt eller svar): {feiltekst(e, 600)}")
+            import traceback
+
+            traceback.print_exc()
     return 0 if ok_alle else 1
 
 
