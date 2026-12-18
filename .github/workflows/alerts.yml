@@ -16,10 +16,19 @@ on:
           - tving
           - dagsrapport
           - ukesrapport
+          - melding
       instrument:
         description: "Kun for tving: ett instrument, f.eks. TSLA (tomt = alle)"
         required: false
         default: ""
+      melding:
+        description: "Kun for modus «melding»: teksten som sendes til ntfy"
+        required: false
+        default: ""
+      tittel:
+        description: "Kun for modus «melding»: tittel (valgfri)"
+        required: false
+        default: "Oppdatering"
 
 permissions:
   contents: write
@@ -49,12 +58,15 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           MODUS: ${{ github.event.inputs.modus }}
           INSTRUMENT: ${{ github.event.inputs.instrument }}
+          MELDING: ${{ github.event.inputs.melding }}
+          TITTEL: ${{ github.event.inputs.tittel }}
         run: |
           case "$MODUS" in
             test)    python alerts.py --test ;;
             tving)   python alerts.py --tving ${INSTRUMENT:+--instrument "$INSTRUMENT"} ;;
             dagsrapport) python alerts.py --dagsrapport ;;
             ukesrapport) python alerts.py --ukesrapport ;;
+            melding) python alerts.py --melding "$MELDING" --tittel "$TITTEL" ;;
             *)       python alerts.py ;;
           esac
 
