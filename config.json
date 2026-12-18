@@ -79,7 +79,7 @@
     "atr_pst_min": 0.15,
     "atr_pst_maks": 3.0,
     "cooldown_minutter": 90,
-    "maks_signaler_per_dag": 6,
+    "maks_signaler_per_dag": 999,
     "evaluer_maks_timer": 24
   },
   "ai": {
@@ -102,7 +102,7 @@
     "min_touches_mot_trend": 3,
     "risiko_faktor": 0.5,
     "min_rr": 1.5,
-    "maks_per_dag": 4,
+    "maks_per_dag": 999,
     "min_sikkerhet": "lav"
   },
   "god_mulighet": {
