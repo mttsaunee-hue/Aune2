@@ -1,4 +1,6 @@
-# ARC V7.5 – ARC 2.0, Toget-trend og GØKKI
+# ARC V7.6 – ARC 2.0, Toget-trend og GØKKI
+
+V7.6: **Bilde-trades** (`bilder.py`). Boten laster ned bildene Thomas og Gøkki poster, og AI leser posisjonsskjermbildene (f.eks. SizeProp-kortet). Åpne posisjoner føres som papirhandler (stop 1 ATR, 72 t). Ingen handelsvarsler – resultatet står under 📸 i dagsrapporten, med hvor langt etter dem vi kom inn (etterslep).
 
 V7.5: kortere varsler med emojier (📈/📉 inngang, ✅/❌ lukk, 🛑 stop, 🚂 Toget, 🤖 AI på én linje).
 

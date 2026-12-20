@@ -905,7 +905,7 @@ def ai_sier_ta(ai_status, cfg, niva="sterk"):
 # Varsel
 # ----------------------------------------------------------------------------
 PROSJEKT = "ARC"
-VERSJON = "7.5"
+VERSJON = "7.6"
 
 
 def ntfy_send(tittel, melding, prioritet=3, tags=None):
@@ -1114,10 +1114,14 @@ def kjor(cfg, torr=False, tving=False, kun=None):
             import gokki
             import toget
             tog_cfg, gok_cfg = toget.oppsett(cfg), gokki.oppsett(cfg)
-            if tog_cfg.get("aktiv") or gok_cfg.get("aktiv"):
+            import bilder
+            bil_cfg = bilder.oppsett(cfg)
+            if tog_cfg.get("aktiv") or gok_cfg.get("aktiv") or bil_cfg.get("aktiv"):
                 tst = toget.les_state()
+                bilde_ids = set(bil_cfg["personer"].values()) if bil_cfg.get("aktiv") else set()
                 try:
-                    alle = toget.hent_meldinger(tog_cfg, tst, {tog_cfg["avsender_id"], gok_cfg["avsender_id"]})
+                    alle = toget.hent_meldinger(tog_cfg, tst, {tog_cfg["avsender_id"], gok_cfg["avsender_id"]} | bilde_ids,
+                                                bilder_fra=bilde_ids, maks_bilder=bil_cfg["maks_per_kjoring"])
                 except Exception as e:  # noqa: BLE001
                     print(f"[Telegram] kunne ikke lese gruppa: {feiltekst(e)}")
                     alle = []
@@ -1127,6 +1131,10 @@ def kjor(cfg, torr=False, tving=False, kun=None):
                     gokki.kjor(cfg, tst, [m for m in alle if m["fra"] == gok_cfg["avsender_id"]], ntfy_send)
                 except Exception as e:  # noqa: BLE001
                     print(f"[GØKKI] FEIL: {feiltekst(e)}")
+                try:
+                    bilder.kjor(cfg, tst, [m for m in alle if m.get("bilde")])
+                except Exception as e:  # noqa: BLE001
+                    print(f"[Bilder] FEIL: {feiltekst(e)}")
                 toget.lagre_state(tst)
         except Exception as e:  # noqa: BLE001
             print(f"[Toget/GØKKI] FEIL: {feiltekst(e)}")
@@ -1464,9 +1472,14 @@ def dagsrapport(cfg, dato=None, send=True):
         tog_linjer = toget.rapport_linjer(cfg, dato)
         try:
             import gokki
-            gl = gokki.rapport_linjer(cfg, toget.les_state(), dato)
+            tst = toget.les_state()
+            gl = gokki.rapport_linjer(cfg, tst, dato)
             if gl:
                 tog_linjer = tog_linjer + [""] + gl
+            import bilder
+            bl = bilder.rapport_linjer(cfg, tst, dato)
+            if bl:
+                tog_linjer = tog_linjer + [""] + bl
         except Exception as e:  # noqa: BLE001
             print(f"GØKKI-rapport feilet: {feiltekst(e)}")
         nye = arc_linjer + ([""] + tog_linjer if tog_linjer else [])
@@ -1724,8 +1737,12 @@ def main():
         tl = toget.rapport_linjer(cfg)
         try:
             import gokki
-            gl = gokki.rapport_linjer(cfg, toget.les_state())
+            tst = toget.les_state()
+            gl = gokki.rapport_linjer(cfg, tst)
             tl = tl + ([""] + gl if gl else [])
+            import bilder
+            bl = bilder.rapport_linjer(cfg, tst)
+            tl = tl + ([""] + bl if bl else [])
         except Exception as e:  # noqa: BLE001
             print(f"GØKKI-status feilet: {feiltekst(e)}")
         tekst = "\n".join(linjer + ([""] + tl if tl else []))

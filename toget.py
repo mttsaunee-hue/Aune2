@@ -108,7 +108,7 @@ def tolk(tekst):
     return {"navn": navn, "coin": ALIAS[navn], "lng": g.group(3) == "LONG", "limit": limit}
 
 
-def hent_meldinger(a, st, avsendere=None):
+def hent_meldinger(a, st, avsendere=None, bilder_fra=None, maks_bilder=12):
     """Nye meldinger fra avsenderne siden sist (standard: Thomas). Krever TG_API_ID, TG_API_HASH og TG_SESSION."""
     avsendere = set(avsendere or [a["avsender_id"]])
     from telethon.sessions import StringSession
@@ -134,7 +134,17 @@ def hent_meldinger(a, st, avsendere=None):
             st["siste_id"] = max(st["siste_id"], m.id)
             if m.sender_id not in avsendere or m.fwd_from:
                 continue
-            ut.append({"id": m.id, "fra": m.sender_id, "t": int(m.date.timestamp() * 1000), "tekst": m.message or ""})
+            rad = {"id": m.id, "fra": m.sender_id, "t": int(m.date.timestamp() * 1000), "tekst": m.message or ""}
+            if bilder_fra and m.sender_id in bilder_fra and getattr(m, "photo", None) and maks_bilder > 0:
+                try:
+                    data = klient.download_media(m, file=bytes)
+                    if data and len(data) < 4_500_000:
+                        rad["bilde"] = base64.b64encode(data).decode()
+                        rad["mime"] = "image/png" if data[:4] == b"\x89PNG" else "image/jpeg"
+                        maks_bilder -= 1
+                except Exception as e:  # noqa: BLE001
+                    print(f"[Telegram] kunne ikke laste ned bilde: {e}")
+            ut.append(rad)
     return ut
 
 
