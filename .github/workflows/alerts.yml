@@ -1,9 +1,10 @@
-name: Trading-varsler
+name: ARC
 
 on:
   schedule:
-    # Hvert 5. minutt (minutt 3, 8, 13 ...). GitHub kan forsinke kjøringer noen minutter.
-    - cron: "3-58/5 * * * *"
+    # Reserve: cron-job.org starter kjøringen hvert 5. minutt. Denne kjører bare én gang i timen,
+    # slik at systemet ikke står helt stille hvis cron-job.org skulle svikte.
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       modus:
@@ -17,6 +18,9 @@ on:
           - dagsrapport
           - ukesrapport
           - melding
+          - handelstatus
+          - testordre
+          - arcstatus
       instrument:
         description: "Kun for tving: ett instrument, f.eks. TSLA (tomt = alle)"
         required: false
@@ -42,9 +46,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -56,6 +60,11 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          HL_PRIVATE_KEY: ${{ secrets.HL_PRIVATE_KEY }}
+          HL_ACCOUNT_ADDRESS: ${{ secrets.HL_ACCOUNT_ADDRESS }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION: ${{ secrets.TG_SESSION }}
           MODUS: ${{ github.event.inputs.modus }}
           INSTRUMENT: ${{ github.event.inputs.instrument }}
           MELDING: ${{ github.event.inputs.melding }}
@@ -67,6 +76,9 @@ jobs:
             dagsrapport) python alerts.py --dagsrapport ;;
             ukesrapport) python alerts.py --ukesrapport ;;
             melding) python alerts.py --melding "$MELDING" --tittel "$TITTEL" ;;
+            handelstatus) python alerts.py --handelstatus ;;
+            testordre) python alerts.py --testordre ;;
+            arcstatus) python alerts.py --arcstatus ;;
             *)       python alerts.py ;;
           esac
 
@@ -75,7 +87,7 @@ jobs:
         run: |
           git config user.name "varsel-bot"
           git config user.email "varsel-bot@users.noreply.github.com"
-          for f in state.json signaler.csv resultater.csv; do
+          for f in state.json signaler.csv resultater.csv handler.csv arc2_handler.csv toget_state.enc; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
           if ! git diff --cached --quiet; then
