@@ -47,6 +47,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          # nyeste main (ikke commiten som startet kjøringen), så tilstanden aldri er utdatert
+          ref: ${{ github.ref_name }}
 
       - uses: actions/setup-python@v6
         with:
@@ -92,6 +95,11 @@ jobs:
           done
           if ! git diff --cached --quiet; then
             git commit -m "Oppdater tilstand og signallogg"
-            git pull --rebase --autostash
-            git push
+            # ved konflikt i tilstandsfilene vinner denne kjøringens versjon (den er nyest)
+            for forsok in 1 2 3; do
+              if git pull --rebase --autostash -X theirs && git push; then exit 0; fi
+              git rebase --abort 2>/dev/null || true
+              sleep $((forsok * 5))
+            done
+            exit 1
           fi
