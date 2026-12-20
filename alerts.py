@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Trading-varsler v2.1 (daytrading, giring og risikostyring, 24/7).
+ARC – signaler og trading-bot (daytrading, giring og risikostyring, 24/7).
 
 Flyt:
   1. Henter candles fra Hyperliquid/Trade.xyz-perps (samme marked som SizeProp), 24/7 for alle
@@ -21,6 +21,8 @@ Bruk:
   python alerts.py --tving --instrument TSLA
   python alerts.py --dagsrapport      # sender dagens paper-trade-resultat på ntfy
   python alerts.py --melding "tekst" --tittel "Oppdatering"   # egen melding til ntfy
+  python alerts.py --handelstatus     # sjekk Hyperliquid-kontoen (handler ikke)
+  python alerts.py --testordre        # kun testnett: åpne og lukk en liten BTC-trade
   python alerts.py --ukesrapport      # sender siste 7 dagers statistikk på ntfy (+ resultater.csv)
   python alerts.py --evaluer          # all historikk i loggen + resultater.csv, ingen ntfy
 
@@ -436,6 +438,23 @@ def trendfilter_ok(res, retning, cfg):
     return (not grunner), "; ".join(grunner)
 
 
+def volum_ok(res, cfg, niva="sterk"):
+    """
+    Volumfilter: volumet på siste lukkede 15m-candle må være minst min_x ganger snittet
+    av de 20 foregående. Ukjent volum (for få candles) blokkerer ikke. Returnerer (ok, grunn).
+    """
+    v = cfg.get("volumfilter") or {}
+    if not v.get("aktiv", False):
+        return True, ""
+    x = res.get("volum_x")
+    if x is None:
+        return True, ""
+    grense = v.get("min_x_potensiell" if niva == "potensiell" else "min_x", 1.0)
+    if x < grense:
+        return False, f"volum {x:.2f}x snittet, krever minst {grense:.1f}x"
+    return True, ""
+
+
 def finn_oppsett(res, inst, cfg):
     """Returnerer (oppsett, avviste). Oppsett: pullback i trendretning eller brudd med trend."""
     a = cfg["analyse"]
@@ -502,6 +521,10 @@ def finn_oppsett(res, inst, cfg):
         tf_ok, tf_grunn = trendfilter_ok(res, retning, cfg)
         if not tf_ok:
             avvist.append(f"{typ} {retning}: stoppet av trendfilteret ({tf_grunn})")
+            continue
+        v_ok, v_grunn = volum_ok(res, cfg, "sterk")
+        if not v_ok:
+            avvist.append(f"{typ} {retning}: stoppet av volumfilteret ({v_grunn})")
             continue
         handel, problemer = bygg_handel(res, inst, retning, typ, z, cfg, streng=True)
         if handel is None:
@@ -622,6 +645,10 @@ def finn_potensielle(res, inst, cfg):
     for (typ, retning), (touches, z, besk, notat) in funnet.items():
         if abs(pris - z) > a["maks_avstand_atr"] * atr1h:
             avvist.append(f"potensiell {typ} {retning}: pris har løpt for langt fra sonen")
+            continue
+        v_ok, v_grunn = volum_ok(res, cfg, "potensiell")
+        if not v_ok:
+            avvist.append(f"potensiell {typ} {retning}: stoppet av volumfilteret ({v_grunn})")
             continue
         handel, problemer = bygg_handel(
             res, inst, retning, typ, z, cfg, streng=True,
@@ -877,7 +904,13 @@ def ai_sier_ta(ai_status, cfg, niva="sterk"):
 # ----------------------------------------------------------------------------
 # Varsel
 # ----------------------------------------------------------------------------
+PROSJEKT = "ARC"
+VERSJON = "7.3"
+
+
 def ntfy_send(tittel, melding, prioritet=3, tags=None):
+    if not tittel.startswith(PROSJEKT):
+        tittel = f"{PROSJEKT} · {tittel}"
     topic = os.environ.get("NTFY_TOPIC")
     if not topic:
         raise RuntimeError("NTFY_TOPIC er ikke satt")
@@ -913,7 +946,8 @@ def bygg_varsel(res, inst, op, ai_status, tving, ta, cfg=None):
         + (f' | {NAVN_NIVAA[ai_status["risiko"]]} (AI)' if ai_status.get("risiko") else ""),
         f'Grunnlag: {op["beskrivelse"]}',
         f'Trend: 4t {res["trend4t"]["retning"]}, 1t {(res.get("trend1t") or {}).get("retning", "?")}, '
-        f'15m {(res.get("trend15m") or {}).get("retning", "?")}',
+        f'15m {(res.get("trend15m") or {}).get("retning", "?")}'
+        + (f' | Volum {res["volum_x"]:.1f}x' if res.get("volum_x") is not None else ""),
     ]
     if (cfg or {}).get("varsel", {}).get("vis_ai_begrunnelse", True):
         if ai_status.get("status") == "svar":
@@ -1025,6 +1059,20 @@ def hent_og_analyser(inst, cfg):
     return analyser(inst, c15, c1h, c4h, cfg)
 
 
+def i_stille_timer(cfg, naa=None):
+    """True hvis klokka (Oslo) er innenfor stille timer, f.eks. 23:00–07:00 (kan gå over midnatt)."""
+    st = cfg.get("stille_timer") or {}
+    if not st.get("aktiv"):
+        return False
+    naa = naa or datetime.now(ZoneInfo("Europe/Oslo"))
+    fh, fm = (int(x) for x in st.get("fra", "23:00").split(":"))
+    th, tm = (int(x) for x in st.get("til", "07:00").split(":"))
+    m, fra, til = naa.hour * 60 + naa.minute, fh * 60 + fm, th * 60 + tm
+    if fra == til:
+        return False
+    return fra <= m < til if fra < til else (m >= fra or m < til)
+
+
 def kjor(cfg, torr=False, tving=False, kun=None):
     state = les_state()
     cooldown = cfg["analyse"]["cooldown_minutter"] * 60
@@ -1052,6 +1100,45 @@ def kjor(cfg, torr=False, tving=False, kun=None):
             valg = ", ".join(i["navn"] for i in cfg["instrumenter"])
             print(f"Fant ikke instrumentet «{kun}». Tilgjengelige: {valg}")
             return 1
+
+    # ARC 2.0 (egen strategi) og Toget-trend: egne moduler med egne varsler
+    if not torr and not tving and not kun:
+        try:
+            import arc2
+            arc2.kjor(cfg, state, ntfy_send)
+        except Exception as e:  # noqa: BLE001
+            print(f"[ARC 2.0] FEIL: {feiltekst(e)}")
+            feil.append("ARC 2.0")
+        # Telegram leses én gang og fordeles: Thomas -> Toget-trend, Gøkki -> GØKKI (papirtest)
+        try:
+            import gokki
+            import toget
+            tog_cfg, gok_cfg = toget.oppsett(cfg), gokki.oppsett(cfg)
+            if tog_cfg.get("aktiv") or gok_cfg.get("aktiv"):
+                tst = toget.les_state()
+                try:
+                    alle = toget.hent_meldinger(tog_cfg, tst, {tog_cfg["avsender_id"], gok_cfg["avsender_id"]})
+                except Exception as e:  # noqa: BLE001
+                    print(f"[Telegram] kunne ikke lese gruppa: {feiltekst(e)}")
+                    alle = []
+                toget.kjor(cfg, ntfy_send, arc_state=state, st=tst,
+                           meldinger=[m for m in alle if m["fra"] == tog_cfg["avsender_id"]])
+                try:
+                    gokki.kjor(cfg, tst, [m for m in alle if m["fra"] == gok_cfg["avsender_id"]], ntfy_send)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[GØKKI] FEIL: {feiltekst(e)}")
+                toget.lagre_state(tst)
+        except Exception as e:  # noqa: BLE001
+            print(f"[Toget/GØKKI] FEIL: {feiltekst(e)}")
+
+    gammel_aktiv = (cfg.get("gammel_arc") or {}).get("aktiv", False)
+    if not gammel_aktiv and not tving and not torr:
+        instrumenter = []  # gamle S/R-signaler er slått av (tapte i backtesten)
+
+    if not tving and not torr and i_stille_timer(cfg):
+        st = cfg["stille_timer"]
+        print(f'Stille timer ({st.get("fra")}–{st.get("til")} norsk tid): ingen analyse eller varsler nå.')
+        instrumenter = []
 
     for inst in instrumenter:
         navn = inst["navn"]
@@ -1141,6 +1228,16 @@ def kjor(cfg, torr=False, tving=False, kun=None):
                 print(f"[{navn}] FEIL ved ntfy: {e}")
                 feil.append(navn)
                 suksess = False
+        # automatisk handel: bare GOD MULIGHET, bare når handel er slått på i config
+        if (
+            send and suksess and op.get("god_mulighet") and not tving
+            and (cfg.get("handel") or {}).get("aktiv")
+        ):
+            try:
+                import handel as handelsmodul
+                handelsmodul.utfor(cfg, inst, h, ntfy_send)
+            except Exception as e:  # noqa: BLE001  (handel skal aldri stoppe varslingen)
+                print(f"[{navn}] Handel kunne ikke startes: {feiltekst(e)}")
         if not tving:
             if suksess:
                 # alle oppsett for dette instrumentet settes i cooldown, ikke bare det beste,
@@ -1160,7 +1257,8 @@ def kjor(cfg, torr=False, tving=False, kun=None):
             except Exception as e:  # noqa: BLE001
                 print(f"Dagsrapport feilet (prøver igjen neste kjøring): {feiltekst(e)}")
         if (
-            dr.get("ukesrapport_sondag", True)
+            gammel_aktiv
+            and dr.get("ukesrapport_sondag", True)
             and naa_oslo.weekday() == 6
             and naa_oslo.hour * 60 + naa_oslo.minute >= hh * 60 + mm
             and state.get("ukesrapport_dato") != idag
@@ -1172,7 +1270,7 @@ def kjor(cfg, torr=False, tving=False, kun=None):
                 print(f"Ukesrapport feilet (prøver igjen neste kjøring): {feiltekst(e)}")
 
     lagre_state(state)
-    print(f"Ferdig. Varsler sendt: {antall_sendt}. Feil: {len(feil)} {feil if feil else ''}")
+    print(f"{PROSJEKT} V{VERSJON} ferdig. Varsler sendt: {antall_sendt}. Feil: {len(feil)} {feil if feil else ''}")
     return 1 if (forsokt > 0 and len(feil) >= forsokt) else 0
 
 
@@ -1358,6 +1456,28 @@ def dagsrapport(cfg, dato=None, send=True):
     ut = simuler(cfg, dagens, alle) if dagens else []
     d = datetime.strptime(dato, "%Y-%m-%d")
     tittel, tekst, prio, tags = bygg_dagsrapport(ut, d.strftime("%d.%m"))
+    # ARC 2.0 og Toget-trend
+    try:
+        import arc2
+        import toget
+        arc_linjer, arc_pnl = arc2.rapport_linjer(cfg, les_state(), dato)
+        tog_linjer = toget.rapport_linjer(cfg, dato)
+        try:
+            import gokki
+            gl = gokki.rapport_linjer(cfg, toget.les_state(), dato)
+            if gl:
+                tog_linjer = tog_linjer + [""] + gl
+        except Exception as e:  # noqa: BLE001
+            print(f"GØKKI-rapport feilet: {feiltekst(e)}")
+        nye = arc_linjer + ([""] + tog_linjer if tog_linjer else [])
+        if (cfg.get("gammel_arc") or {}).get("aktiv", False):
+            tekst = tekst + "\n\n" + "\n".join(nye)
+        else:
+            tittel = f"Dagsrapport {d.strftime('%d.%m')}: ARC 2.0 {arc_pnl:+.2f} USD (papir)"
+            tekst = "\n".join(nye)
+            prio, tags = 3, (["chart_with_upwards_trend"] if arc_pnl >= 0 else ["chart_with_downwards_trend"])
+    except Exception as e:  # noqa: BLE001
+        print(f"ARC 2.0-rapport feilet: {feiltekst(e)}")
     print(tittel)
     print(tekst)
     if send:
@@ -1506,7 +1626,7 @@ def evaluer(cfg):
 # Test
 # ----------------------------------------------------------------------------
 def test(cfg):
-    print("== TEST ==")
+    print(f"== TEST ({PROSJEKT} V{VERSJON}) ==")
     ok_alle = True
     for inst in cfg["instrumenter"]:
         try:
@@ -1528,7 +1648,7 @@ def test(cfg):
             except Exception as e:  # noqa: BLE001
                 print(f'  dex "{dex}": kunne ikke hentes ({e})')
     try:
-        ntfy_send("Testvarsel", "Hvis du ser dette fungerer ntfy-oppsettet.", 3, ["white_check_mark"])
+        ntfy_send("Testvarsel", f"{PROSJEKT} V{VERSJON} kjører. Hvis du ser dette, fungerer ntfy-oppsettet.", 3, ["white_check_mark"])
         print("OK   ntfy: testvarsel sendt")
     except Exception as e:  # noqa: BLE001
         ok_alle = False
@@ -1574,20 +1694,44 @@ def main():
     p.add_argument("--evaluer", action="store_true", help="mål utfallet av tidligere signaler")
     p.add_argument("--melding", default=None, help="send en egen melding til ntfy")
     p.add_argument("--tittel", default="", help="tittel til --melding")
+    p.add_argument("--handelstatus", action="store_true", help="sjekk Hyperliquid-konto uten å handle")
+    p.add_argument("--testordre", action="store_true", help="kun testnett: åpne og lukk en liten BTC-trade")
     p.add_argument("--ukesrapport", action="store_true", help="send siste 7 dagers statistikk på ntfy")
     p.add_argument("--dagsrapport", action="store_true", help="send dagens paper-trade-resultat på ntfy nå")
+    p.add_argument("--arcstatus", action="store_true", help="send status for ARC 2.0 og Toget-trend på ntfy")
     args = p.parse_args()
     cfg = les_config()
     if args.test:
         sys.exit(test(cfg))
     if args.evaluer:
         sys.exit(evaluer(cfg))
+    if args.handelstatus:
+        import handel as handelsmodul
+        sys.exit(handelsmodul.status(cfg))
+    if args.testordre:
+        import handel as handelsmodul
+        sys.exit(handelsmodul.testordre(cfg, ntfy_send))
     if args.melding is not None:
         sys.exit(send_melding(args.melding, args.tittel or "Melding"))
     if args.ukesrapport:
         sys.exit(ukesrapport(cfg))
     if args.dagsrapport:
         sys.exit(dagsrapport(cfg))
+    if args.arcstatus:
+        import arc2
+        import toget
+        linjer, _ = arc2.rapport_linjer(cfg, les_state())
+        tl = toget.rapport_linjer(cfg)
+        try:
+            import gokki
+            gl = gokki.rapport_linjer(cfg, toget.les_state())
+            tl = tl + ([""] + gl if gl else [])
+        except Exception as e:  # noqa: BLE001
+            print(f"GØKKI-status feilet: {feiltekst(e)}")
+        tekst = "\n".join(linjer + ([""] + tl if tl else []))
+        print(tekst)
+        ntfy_send("Status", tekst, 3, ["bar_chart"])
+        sys.exit(0)
     sys.exit(kjor(cfg, torr=args.torr, tving=args.tving, kun=args.instrument or None))
 
 

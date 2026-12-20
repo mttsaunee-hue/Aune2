@@ -1,2 +1,5 @@
 requests>=2.31
 anthropic>=0.40
+hyperliquid-python-sdk>=0.24
+telethon>=1.36
+cryptography>=42

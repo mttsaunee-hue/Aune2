@@ -9,6 +9,79 @@
     "avgift_rundtur_pst": 0.09,
     "min_posisjon_usd": 300
   },
+  "arc2": {
+    "_kommentar": "ARC 2.0: Supertrend + RSI-pullback på 4t for BTC, SOL, SUI. Varsler med inngang, stop og størrelse, og varsler når du skal lukke. Backtestet 2024–2026. dagstap_stopp_pst: 0 = av (ingen dagssperre).",
+    "aktiv": true,
+    "risiko_pst": 0.35,
+    "maks_apne": 3,
+    "instrumenter": [
+      {
+        "navn": "BTC",
+        "coin": "BTC",
+        "giring": 5
+      },
+      {
+        "navn": "SOL",
+        "coin": "SOL",
+        "giring": 2
+      },
+      {
+        "navn": "SUI",
+        "coin": "SUI",
+        "giring": 2
+      }
+    ],
+    "supertrend_n": 10,
+    "supertrend_faktor": 3.0,
+    "volum_min_x": 1.5,
+    "rsi_inn": 40,
+    "rsi_ut": 70,
+    "rsi_stop_atr": 2.0,
+    "rsi_maks_timer": 120,
+    "maks_forsinkelse_min": 60,
+    "dagstap_stopp_pst": 0
+  },
+  "toget": {
+    "_kommentar": "Toget-trend: signaler fra Telegram-gruppa, bare de som går med trenden (EMA50 døgn). Stop 1 ATR (4t), lukk etter 72 t. Krever TG_API_ID, TG_API_HASH og TG_SESSION i GitHub Secrets. kun_krypto: true = hopp over aksjer og råvarer (de ga omtrent null i testen).",
+    "aktiv": true,
+    "gruppe_navn": "The Norsemen",
+    "avsender_id": 1428499633,
+    "risiko_pst": 0.25,
+    "maks_apne": 3,
+    "stop_atr": 1.0,
+    "maks_timer": 72,
+    "maks_forsinkelse_min": 30,
+    "giring": {
+      "BTC": 5,
+      "xyz:SPCX": 5
+    },
+    "standard_giring": 2,
+    "kun_krypto": false
+  },
+  "gokki": {
+    "_kommentar": "GØKKI: papirtest av tradene Gøkki skriver om i gruppa (stop 1 ATR, 72 t). Ingen handelsvarsler som standard, resultatet kommer i dagsrapporten. varsler: true = få et lite varsel per papirhandel.",
+    "aktiv": true,
+    "avsender_id": 7510918150,
+    "varsler": false,
+    "risiko_pst": 0.25,
+    "stop_atr": 1.0,
+    "maks_timer": 72,
+    "maks_forsinkelse_min": 30
+  },
+  "sjekk": {
+    "_kommentar": "Advarsler uten AI. Blokkerer ingenting, gir ⚠️-linjer i varselet og lagres i papirregnskapet. FOMC- og KPI-datoene for 2027 ligger i sjekk.py. rapport_datoer: legg inn datoer for kvartalsrapporter, f.eks. {\"TSLA\": [\"2027-01-27T21:00\"]} (UTC). ekstra_hendelser: {\"Navn\": \"2027-02-05T13:30\"} (UTC).",
+    "aktiv": true,
+    "min_stop_atr": 0.5,
+    "maks_stop_pst": 15,
+    "spike_atr": 3.0,
+    "hoy_vol_pst": 5,
+    "rapport_datoer": {},
+    "ekstra_hendelser": {}
+  },
+  "gammel_arc": {
+    "_kommentar": "De gamle S/R + EMA50-signalene (V6). Tapte penger i backtesten, derfor av. true = slå dem på igjen.",
+    "aktiv": false
+  },
   "instrumenter": [
     {
       "navn": "TSLA",
@@ -84,6 +157,12 @@
     "begrens_aksjer_til_boerstid": false,
     "_kommentar": "Aksjene handles som perps 24/7 på kryptobørs. true = analyser kun aksjer i børstid (aksje_fra/aksje_til)."
   },
+  "stille_timer": {
+    "_kommentar": "Ingen analyse, AI-kall eller signalvarsler i dette tidsrommet (norsk tid). Dags- og ukesrapport sendes fortsatt. tving/test virker alltid.",
+    "aktiv": false,
+    "fra": "23:00",
+    "til": "07:00"
+  },
   "analyse": {
     "candles_15m": 200,
     "candles_1t": 300,
@@ -140,14 +219,32 @@
     "krav_1t": "med",
     "krav_15m": "bekreftelse"
   },
+  "volumfilter": {
+    "_kommentar": "Volumet på siste lukkede 15m-candle må være minst min_x ganger snittet av de 20 foregående. 1.0 = normalt volum. Gjelder både sterke og potensielle.",
+    "aktiv": true,
+    "min_x": 1.0,
+    "min_x_potensiell": 1.0
+  },
   "dagsrapport": {
     "_kommentar": "Dagsrapport hver kveld kl. tid (Oslo) med resultatet hvis alle sendte signaler var tatt. Søndag kommer også ukesrapport med statistikk (trend/volum-grupper).",
     "aktiv": true,
-    "tid": "23:30",
+    "tid": "23:00",
     "ukesrapport_sondag": true
   },
   "marked": {
     "_kommentar": "Markedstrend som kun logges (stopper ingen signaler ennå). Krypto måles mot BTC, aksjer mot Nasdaq-100-perpen.",
     "nasdaq_coin": "xyz:XYZ100"
+  },
+  "handel": {
+    "_kommentar": "Automatisk handel på Hyperliquid, KUN for GOD MULIGHET. Start med aktiv=false og nett=testnett. nett: testnett | ekte. Sperrene gjelder alltid.",
+    "aktiv": false,
+    "nett": "testnett",
+    "risiko_pst": 0.5,
+    "maks_posisjon_usd": 2000,
+    "maks_apne_posisjoner": 2,
+    "maks_dagstap_usd": 50,
+    "maks_avvik_fra_entry_pst_av_stop": 30,
+    "slippage_pst": 1.0,
+    "tillat_aksjer": true
   }
 }
