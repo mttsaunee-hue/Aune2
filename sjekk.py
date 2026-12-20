@@ -29,8 +29,8 @@ def _et_til_utc(dato, tt, mm):
 
 
 def makro_hendelser(cfg=None):
-    ut = [("Rentemøte (FOMC)", _et_til_utc(d, 14, 0)) for d in FOMC_2027]
-    ut += [("KPI (USA)", _et_til_utc(d, 8, 30)) for d in KPI_2027]
+    ut = [("FOMC", _et_til_utc(d, 14, 0)) for d in FOMC_2027]
+    ut += [("KPI USA", _et_til_utc(d, 8, 30)) for d in KPI_2027]
     for navn, dato in ((cfg or {}).get("sjekk") or {}).get("ekstra_hendelser", {}).items():
         try:
             ut.append((navn, datetime.fromisoformat(dato).replace(tzinfo=timezone.utc)))
@@ -59,20 +59,20 @@ def advarsler(cfg, coin, pris, stop, c4, naa_ms, sjekk_stop=True):
         avst = abs(pris - stop)
         if sjekk_stop:
             if avst < s.get("min_stop_atr", 0.5) * atr:
-                ut.append(f"Veldig tett stop ({avst / atr:.1f} ATR) – lett å bli stoppet ut av støy")
+                ut.append(f"Tett stop ({avst / atr:.1f} ATR)")
             elif avst / pris > s.get("maks_stop_pst", 15) / 100:
-                ut.append(f"Veldig vid stop ({avst / pris * 100:.1f} %) – liten posisjon, lang vei til stop")
+                ut.append(f"Vid stop ({avst / pris * 100:.0f} %)")
         if len(lukket) >= 2:
             beveg = abs(pris - lukket[-2]["c"])
             if beveg > s.get("spike_atr", 3.0) * atr:
-                ut.append(f"Spike: kursen har gått {beveg / atr:.1f} ATR de siste 8 timene – fare for tilbakeslag")
+                ut.append(f"Spike {beveg / atr:.1f} ATR siste 8 t")
         if atr / pris > s.get("hoy_vol_pst", 5) / 100:
-            ut.append(f"Svært urolig marked (ATR {atr / pris * 100:.1f} % per 4 t)")
+            ut.append(f"Urolig marked (ATR {atr / pris * 100:.1f} %)")
     naa = datetime.fromtimestamp(naa_ms / 1000, timezone.utc)
     for navn, t in makro_hendelser(cfg):
         timer = (t - naa).total_seconds() / 3600
         if -4 <= timer <= 24:
-            ut.append(f"{navn} {'om %.0f t' % timer if timer >= 1 else 'nå nettopp'} – kan gi store bevegelser")
+            ut.append(f"{navn} {'om %.0f t' % timer if timer >= 1 else 'nå nettopp'}")
     if coin.startswith("xyz:"):
         navn = coin.split(":")[1]
         for d in (s.get("rapport_datoer") or {}).get(navn, []):
@@ -81,7 +81,7 @@ def advarsler(cfg, coin, pris, stop, c4, naa_ms, sjekk_stop=True):
             except ValueError:
                 continue
             if -12 <= timer <= 36:
-                ut.append(f"Kvartalsrapport for {navn} {d[:10]}")
+                ut.append(f"Rapport {navn} {d[:10]}")
     return ut
 
 

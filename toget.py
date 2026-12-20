@@ -1,4 +1,4 @@
-"""Toget-trend (V7.3) – leser signalene i Telegram-gruppa og tar bare dem som går med trenden.
+"""Toget-trend (V7.4) – leser signalene i Telegram-gruppa og tar bare dem som går med trenden.
 
 Regler (fra analysen av 593 signaler, des. 2025–des. 2026):
   1) Signal i fast format fra avsenderen i config (f.eks. «BTC LONG 🔼 …» / «TESLA SHORT …»).
@@ -169,14 +169,16 @@ def lukk(a, st, coin, pris, T, grunn, ntfy, send=True):
     r = pnl / p["risiko_usd"] if p["risiko_usd"] else 0
     st.setdefault("handler", []).append({"inn": p["t0"], "ut": T, "navn": p["navn"], "lng": lng, "inngang": p["inngang"],
                                          "utgang": pris, "grunn": grunn, "pnl": round(pnl, 2), "r": round(r, 2),
-                                         "advarsler": p.get("advarsler") or []})
+                                         "advarsler": p.get("advarsler") or [], "ai": (p.get("ai") or {}).get("vurdering", "")})
     if not send:
         return
-    hva = "Stop tatt. Har du stop inne, er du allerede ute." if grunn == "stop" else "Lukk nå: 72 timer har gått."
-    linjer = [hva, f"Pris: ca. {arc2.fmt(pris)} (inngang {arc2.fmt(p['inngang'])})",
-              f"Resultat på papir: {r:+.2f} R ({pnl:+.2f} USD)", f"Åpnet {arc2.tid_oslo(p['t0'])}"]
-    ntfy(f"Toget-trend · {'Stop' if grunn == 'stop' else 'LUKK'} {p['navn']} {'LONG' if lng else 'SHORT'}",
-         "\n".join(linjer), 5 if grunn != "stop" else 4, ["white_check_mark" if pnl >= 0 else "x"])
+    retn = "LONG" if lng else "SHORT"
+    if grunn == "stop":
+        tittel, hva = f"🛑 STOP {p['navn']} {retn} · {r:+.1f}R · Toget", "Stop tatt – ligger stoppen inne, er du ute"
+    else:
+        tittel, hva = f"{'✅' if pnl >= 0 else '❌'} LUKK {p['navn']} {retn} · {r:+.1f}R · Toget", "⏰ 72 t gått – lukk nå"
+    linjer = [hva, f"Pris {arc2.fmt(pris)} (entry {arc2.fmt(p['inngang'])})", f"Resultat {r:+.2f}R ({arc2.usd_kort(pnl, fortegn=True)})"]
+    ntfy(tittel, "\n".join(linjer), 5 if grunn != "stop" else 4, [])
 
 
 def kjor(cfg, ntfy, arc_state=None, naa_ms=None, meldinger=None, send=True, st=None):
@@ -249,22 +251,38 @@ def kjor(cfg, ntfy, arc_state=None, naa_ms=None, meldinger=None, send=True, st=N
             print(f"[Toget] sjekk feilet: {ex}"); adv, info = [], None
         st["pos"][s["coin"]] = {"navn": s["navn"], "lng": s["lng"], "inngang": pris, "stop": stop, "t0": naa,
                                 "mengde": mengde, "risiko_usd": risiko, "advarsler": adv, "info": info}
+        k = None
+        if send:
+            try:
+                import ai_kommentar
+                k = ai_kommentar.kommenter(cfg, "Toget-trend", s["navn"], s["lng"], "signal fra Thomas, filtrert med trend, stop 1 ATR, lukkes etter 72 t",
+                                           pris, stop, c4, "instrumentet er " + ("over" if over else "under") + " EMA50 på døgn", adv,
+                                           ekstra="Thomas sin melding: " + m["tekst"][:300])
+            except Exception as ex:  # noqa: BLE001
+                print(f"[Toget] AI-kommentar feilet: {ex}")
+            st["pos"][s["coin"]]["ai"] = k
+        lt = datetime.fromtimestamp((naa + a["maks_timer"] * 3600 * 1000) / 1000, OSLO)
+        lukk_tid = ["man", "tir", "ons", "tor", "fre", "lør", "søn"][lt.weekday()] + lt.strftime(" %H:%M")
         linjer = [
-            "Signal med trenden (over EMA50 på døgn)" if s["lng"] else "Signal med trenden (under EMA50 på døgn)",
-            f"Inngang: markedsordre nå, ca. {arc2.fmt(pris)}",
-            f"Stop: {arc2.fmt(stop)} ({abs(pris - stop) / pris * 100:.1f} % unna, 1 ATR) – legg den inn med en gang",
-            "Størrelse: %.4f %s ≈ %s USD, giring %dx → margin ca. %s USD" % (mengde, s["navn"], f"{eksp:,.0f}".replace(",", " "), g, f"{eksp / g:,.0f}".replace(",", " ")),
-            f"Risiko: {risiko:.2f} USD ({risiko / a['konto_usd'] * 100:.2f} % av kontoen)",
-            "Ingen fast TP: la den stå. Du får varsel om å lukke etter 72 timer.",
+            f"Entry {arc2.fmt(pris)}",
+            f"SL {arc2.fmt(stop)} ({(stop - pris) / pris * 100:+.1f} %, 1 ATR)",
+            f"TP – lukk {lukk_tid} (varsel kommer)",
+            f"Størrelse {arc2.usd_kort(eksp)} ({g}x), margin {arc2.usd_kort(eksp / g)}",
+            f"Risiko {arc2.usd_kort(risiko)}",
+            "Trend: " + ("over" if over else "under") + " EMA50 døgn ✔️",
         ]
         if info:
-            linjer.append("ℹ️ " + info)
-        if adv:
-            linjer = [("⚠️ " + x) for x in adv] + linjer
+            linjer.append("ℹ️ " + info.replace("Thomas skrev: ", "Thomas: "))
+        linjer += ["⚠️ " + x for x in adv]
+        try:
+            import ai_kommentar
+            linjer += ai_kommentar.linjer(k)
+        except Exception:  # noqa: BLE001
+            pass
         if s["coin"] in arc_pos:
             linjer.append("Merk: ARC 2.0 har allerede en posisjon i dette instrumentet.")
         if send:
-            ntfy(f"Toget-trend · {s['navn']} {retn}", "\n".join(linjer), 5, ["green_circle" if s["lng"] else "red_circle"])
+            ntfy(f"🚂 {'📈 LONG' if s['lng'] else '📉 SHORT'} {s['navn']} {g}x · Toget", "\n".join(linjer), 5, [])
         sendt += 1
     st["handler"] = st.get("handler", [])[-500:]
     if eget:
@@ -301,4 +319,9 @@ def rapport_linjer(cfg, dato=None):
         if med:
             uten = [x for x in h if not x.get("advarsler")]
             linjer.append(f"Med ⚠️: {len(med)} handler, {sum(x['r'] for x in med):+.1f} R · uten: {len(uten)}, {sum(x['r'] for x in uten):+.1f} R")
+        ai = [x for x in h if x.get("ai")]
+        if ai:
+            linjer.append("AI-vurdering: " + " · ".join(
+                f"{v} {len([x for x in ai if x['ai'] == v])} ({sum(x['r'] for x in ai if x['ai'] == v):+.1f} R)"
+                for v in ("grønn", "gul", "rød") if any(x["ai"] == v for x in ai)))
     return linjer

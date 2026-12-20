@@ -1,4 +1,4 @@
-"""ARC 2.0 – signalmodul for SizeProp (V7.3).
+"""ARC 2.0 – signalmodul for SizeProp (V7.5).
 
 Strategier (backtestet walk-forward 2024–2026, se dokumentet «ARC 2.0 – backtest og spesifikasjon»):
   1) Supertrend(10, 3) på 4-timers lys. Long bare når BTC er over EMA50 på døgn, short bare når den er under.
@@ -25,7 +25,7 @@ H4 = 4 * 3600 * 1000
 D1 = 24 * 3600 * 1000
 OSLO = ZoneInfo("Europe/Oslo")
 FELT = ["inn_tid", "ut_tid", "instrument", "strategi", "retning", "inngang", "stop", "utgang", "grunn",
-        "mengde", "risiko_usd", "pnl_usd", "r", "advarsler"]
+        "mengde", "risiko_usd", "pnl_usd", "r", "advarsler", "ai"]
 
 STANDARD = {
     "aktiv": True,
@@ -241,43 +241,49 @@ def lukk(a, p, pris, T, grunn, ntfy, send=True):
                   "retning": "long" if lng else "short", "inngang": round(p["inngang"], 6), "stop": round(p["stop"], 6),
                   "utgang": round(pris, 6), "grunn": grunn, "mengde": round(p["mengde"], 6),
                   "risiko_usd": round(p["risiko_usd"], 2), "pnl_usd": round(pnl, 2), "r": round(r, 2),
-                  "advarsler": "; ".join(p.get("advarsler") or [])})
+                  "advarsler": "; ".join(p.get("advarsler") or []),
+                  "ai": (p.get("ai") or {}).get("vurdering", "")})
     if not send:
         return
-    tekst = {"stop": "Stop tatt. Har du stop inne på børsen, er du allerede ute.",
-             "signal": "Supertrend har snudd." if p["strategi"] == "Supertrend" else ("RSI over 70." if lng else "RSI under 30."),
-             "tid": "5 døgn har gått uten utgang."}[grunn]
-    linjer = [tekst if grunn == "stop" else f"Lukk nå. {tekst}",
-              f"Pris: ca. {fmt(pris)} (inngang {fmt(p['inngang'])})",
-              f"Resultat på papir: {r:+.2f} R ({pnl:+.2f} USD)",
-              f"Strategi: {p['strategi']}, åpnet {tid_oslo(p['t0'])}"]
-    tittel = f"{'Stop' if grunn == 'stop' else 'LUKK'} {p['navn']} {'LONG' if lng else 'SHORT'}"
-    ntfy(f"ARC 2.0 · {tittel}", "\n".join(linjer), 5 if grunn != "stop" else 4,
-         ["white_check_mark" if pnl >= 0 else "x"])
+    retn = "LONG" if lng else "SHORT"
+    if grunn == "stop":
+        tittel = f"🛑 STOP {p['navn']} {retn} · {r:+.1f}R"
+        hva = "Stop tatt – ligger stoppen inne, er du ute"
+    else:
+        ikon = "✅" if pnl >= 0 else "❌"
+        tittel = f"{ikon} LUKK {p['navn']} {retn} · {r:+.1f}R"
+        hva = {"signal": "Supertrend snudde" if p["strategi"] == "Supertrend" else ("RSI over 70" if lng else "RSI under 30"),
+               "tid": "⏰ 5 døgn gått"}[grunn]
+    linjer = [hva, f"Pris {fmt(pris)} (entry {fmt(p['inngang'])})", f"Resultat {r:+.2f}R ({usd_kort(pnl, fortegn=True)})"]
+    ntfy(tittel, "\n".join(linjer), 5 if grunn != "stop" else 4, [])
+
+
+def usd_kort(x, fortegn=False):
+    s = f"{abs(x):,.0f}".replace(",", " ") if abs(x) >= 100 else f"{abs(x):.2f}"
+    return (("+" if x >= 0 else "-") if fortegn else ("-" if x < 0 else "")) + "$" + s
 
 
 def apne_varsel(a, inst, p, pris_naa, ntfy, dag_pnl):
     lng = p["lng"]
     mengde, risiko, eksp = storrelse(a, inst, pris_naa, p["stop"])
-    avst = abs(pris_naa - p["stop"]) / pris_naa * 100
-    margin = eksp / inst["giring"]
+    avst = (p["stop"] - pris_naa) / pris_naa * 100
+    g = inst["giring"]
+    ut = "RSI-signal / maks 5 d" if p["strategi"] == "RSI-pullback" else "når Supertrend snur"
     linjer = [
-        f"Strategi: {p['strategi']} (4t)",
-        f"Inngang: markedsordre nå, ca. {fmt(pris_naa)}",
-        f"Stop: {fmt(p['stop'])} ({avst:.1f} % unna) – legg den inn med en gang",
-        f"Størrelse: {mengde:.4f} {inst['navn']} ≈ {eksp:,.0f} USD".replace(",", " "),
-        f"Giring {inst['giring']}x → margin ca. {margin:,.0f} USD".replace(",", " "),
-        f"Risiko: {risiko:.2f} USD ({risiko / a['konto_usd'] * 100:.2f} % av kontoen)",
-        "Ingen fast TP. Du får varsel når du skal lukke.",
+        f"Entry {fmt(pris_naa)}",
+        f"SL {fmt(p['stop'])} ({avst:+.1f} %)",
+        f"TP – varsel kommer ({ut})",
+        f"Størrelse {usd_kort(eksp)} ({g}x), margin {usd_kort(eksp / g)}",
+        f"Risiko {usd_kort(risiko)}",
     ]
-    if p["strategi"] == "RSI-pullback":
-        linjer[-1] = "Ingen fast TP. Lukkes ved RSI-signal eller senest etter 5 døgn – du får varsel."
-    if dag_pnl < 0:
-        linjer.append(f"Papirresultat i dag: {dag_pnl:+.2f} USD")
-    if p.get("advarsler"):
-        linjer = [("⚠️ " + x) for x in p["advarsler"]] + linjer
-    ntfy(f"ARC 2.0 · {inst['navn']} {'LONG' if lng else 'SHORT'}", "\n".join(linjer), 5,
-         ["green_circle" if lng else "red_circle"])
+    linjer += ["⚠️ " + x for x in (p.get("advarsler") or [])]
+    try:
+        import ai_kommentar
+        linjer += ai_kommentar.linjer(p.get("ai"))
+    except Exception:  # noqa: BLE001
+        pass
+    tittel = f"{'📈 LONG' if lng else '📉 SHORT'} {inst['navn']} {g}x · {p['strategi']}"
+    ntfy(tittel, "\n".join(linjer), 5, [])
 
 
 def sjekk_stop(a, st, coin, lys, ntfy, send):
@@ -310,7 +316,7 @@ def kjor(cfg, state, ntfy, naa_ms=None, data=None, send=True):
     if dagsstopp and st.get("dagsstopp_dato") != idag:
         st["dagsstopp_dato"] = idag
         if send:
-            ntfy("ARC 2.0 · Dagsgrense nådd", f"Papirtap i dag: {dag_pnl:+.2f} USD. Ingen nye innganger før i morgen.", 4, ["warning"])
+            ntfy("⛔ ARC 2.0 dagsgrense nådd", f"Papirtap i dag {usd_kort(dag_pnl, fortegn=True)}. Ingen nye innganger før i morgen.", 4, [])
     sendt = 0
     for inst in a["instrumenter"]:
         coin = inst["coin"]
@@ -362,6 +368,13 @@ def kjor(cfg, state, ntfy, naa_ms=None, data=None, send=True):
                 except Exception as ex:  # noqa: BLE001
                     print(f"[ARC 2.0] sjekk feilet: {ex}")
                 if send:
+                    import ai_kommentar
+                    bt = btc_trend(d1, T)
+                    p["ai"] = ai_kommentar.kommenter(
+                        cfg, "ARC 2.0", inst["navn"], h["lng"], h["strategi"] + " på 4 t", pris_naa, h["stop"], c,
+                        "BTC er " + ("over" if bt else "under") + " EMA50 på døgn", p.get("advarsler"),
+                        ekstra=f"Volum på signallyset: {h.get('volum_x', 0):.1f} x snittet")
+                if send:
                     apne_varsel(a, inst, p, pris_naa, ntfy, dag_pnl)
                 sendt += 1
             st["siste_T"][coin] = T
@@ -408,11 +421,16 @@ def rapport_linjer(cfg, state, dato=None):
         if med:
             uten = [r for r in alle if not r.get("advarsler")]
             linjer.append(f"Med ⚠️: {len(med)} handler, {sum(float(r['r']) for r in med):+.1f} R · uten: {len(uten)}, {sum(float(r['r']) for r in uten):+.1f} R")
+        ai = [r for r in alle if r.get("ai")]
+        if ai:
+            linjer.append("AI-vurdering: " + " · ".join(
+                f"{v} {len([r for r in ai if r['ai'] == v])} ({sum(float(r['r']) for r in ai if r['ai'] == v):+.1f} R)"
+                for v in ("grønn", "gul", "rød") if any(r["ai"] == v for r in ai)))
     return linjer, pnl
 
 
 def status(cfg, state, ntfy):
     linjer, _ = rapport_linjer(cfg, state)
     print("\n".join(linjer))
-    ntfy("ARC 2.0 · Status", "\n".join(linjer), 3, ["bar_chart"])
+    ntfy("📊 ARC-status", "\n".join(linjer), 3, [])
     return 0

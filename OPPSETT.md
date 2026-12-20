@@ -1,4 +1,8 @@
-# ARC V7.3 – ARC 2.0, Toget-trend og GØKKI
+# ARC V7.5 – ARC 2.0, Toget-trend og GØKKI
+
+V7.5: kortere varsler med emojier (📈/📉 inngang, ✅/❌ lukk, 🛑 stop, 🚂 Toget, 🤖 AI på én linje).
+
+V7.4: **AI-kommentar** (`ai_kommentar.py`). Inngangsvarslene fra ARC 2.0 og Toget-trend får en kort vurdering fra Claude: 🟢 grønn, 🟡 gul eller 🔴 rød, med kommentar og største risiko. Kun kommentar – signalet sendes uansett. Vurderingen lagres, og rapportene viser resultatet per farge. Bruker `ANTHROPIC_API_KEY` (finnes fra før). Slås av med `ai_kommentar.aktiv = false`. Workflowen henter nå alltid nyeste versjon av repoet og løser konflikter i tilstandsfilene selv.
 
 V7.3: **advarsler uten AI** (`sjekk.py`). Varselet får ⚠️-linjer ved veldig tett eller ekstremt vid stop, spike (over 3 ATR på 8 t), svært urolig marked, rentemøte/KPI i USA innen 24 t og kvartalsrapport (datoer legges i `sjekk.rapport_datoer`). Toget-varsler viser også ℹ️ hva Thomas skrev (Risky, ingen SL osv.). Ingenting blokkeres; advarslene lagres så vi kan se om de treffer.
 

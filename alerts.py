@@ -905,7 +905,7 @@ def ai_sier_ta(ai_status, cfg, niva="sterk"):
 # Varsel
 # ----------------------------------------------------------------------------
 PROSJEKT = "ARC"
-VERSJON = "7.3"
+VERSJON = "7.5"
 
 
 def ntfy_send(tittel, melding, prioritet=3, tags=None):
