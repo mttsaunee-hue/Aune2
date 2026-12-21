@@ -267,5 +267,31 @@
     "maks_avvik_fra_entry_pst_av_stop": 30,
     "slippage_pst": 1.0,
     "tillat_aksjer": true
+  },
+  "testkonto": {
+    "_kommentar": "Regnet ut, ingen ordre: hvordan en egen konto ville gått med ALLE ARC-, Toget- og bilde-trades, rentes rente. bilde_risiko_pst 0 = bilde-trades ikke med.",
+    "aktiv": true,
+    "navn": "Testkonto",
+    "start_belop": 50000,
+    "valuta": "kr",
+    "start_dato": "2026-12-21",
+    "arc_risiko_pst": 3.0,
+    "toget_risiko_pst": 2.1,
+    "bilde_risiko_pst": 2.1,
+    "bilde_personer": [
+      "Thomas"
+    ]
+  },
+  "hl_papir": {
+    "_kommentar": "Ekte ordre på Hyperliquid TESTNETT (falske penger) for alle ARC- og Toget-trades. Krever HL_TEST_PRIVATE_KEY og HL_TEST_ACCOUNT_ADDRESS i GitHub Secrets.",
+    "aktiv": false,
+    "nett": "testnett",
+    "arc_risiko_pst": 3.0,
+    "toget_risiko_pst": 2.1,
+    "maks_posisjon_x": 3,
+    "maks_eksponering_x": 6,
+    "giring": 10,
+    "slippage_pst": 1.0,
+    "vis_i_kr": 50000
   }
 }

@@ -1,4 +1,11 @@
-# ARC V7.6 – ARC 2.0, Toget-trend og GØKKI
+# ARC V7.7 – ARC 2.0, Toget-trend og GØKKI
+
+V7.7: **papirtest på høyere risiko**, på to måter:
+- 🧪 **Testkonto** (`testkonto.py`, på som standard): regner ut hvordan 50 000 kr ville gått om du fulgte ALLE ARC- og Toget-trades og bilde-tradene til Thomas med 3 % / 2,1 % / 2,1 % risiko, rentes rente. Viser også hvor mye hver del har bidratt med (`bilde_risiko_pst` 0 tar bildene ut). Bruker de samme papirhandlene som før, med ekte Hyperliquid-priser. Står i status og dagsrapport.
+- 🟦 **Hyperliquid testnett** (`hl_papir.py`, av til du har satt det opp): boten legger inn ekte ordre med stop-loss på testnett (falske penger) når ARC eller Toget åpner, og lukker når de lukker. Aksjer (xyz) finnes trolig ikke på testnett og hoppes over der. Testnett har egne priser og tynnere ordrebok, så Testkonto er fasiten for resultat – testnett viser at ordrene virker.
+
+Oppsett testnett: 1) app.hyperliquid-testnet.xyz → koble til samme lommebok → hent test-USDC i faucet. 2) More → API → lag API-wallet, godkjenn, kopier privat nøkkel. 3) GitHub Secrets: `HL_TEST_PRIVATE_KEY` (nøkkelen) og `HL_TEST_ACCOUNT_ADDRESS` (adressen til hovedlommeboka). 4) Kjør workflowen med modus **hltest** – du skal få «Testordre OK (testnett)». 5) Sett `hl_papir.aktiv` til `true` i config.json.
+
 
 V7.6: **Bilde-trades** (`bilder.py`). Boten laster ned bildene Thomas og Gøkki poster, og AI leser posisjonsskjermbildene (f.eks. SizeProp-kortet). Åpne posisjoner føres som papirhandler (stop 1 ATR, 72 t). Ingen handelsvarsler – resultatet står under 📸 i dagsrapporten, med hvor langt etter dem vi kom inn (etterslep).
 
