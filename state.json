@@ -8,21 +8,7 @@
  },
  "rapport_dato": "2026-12-23",
  "arc2": {
-  "pos": {
-   "SOL": {
-    "navn": "SOL",
-    "strategi": "RSI-pullback",
-    "lng": false,
-    "inngang": 58.344,
-    "stop": 61.380925211539555,
-    "t0": 1797998400000,
-    "maks_timer": 120,
-    "mengde": 5.76240729719138,
-    "risiko_usd": 17.5,
-    "advarsler": [],
-    "ai": null
-   }
-  },
+  "pos": {},
   "siste_T": {
    "BTC": 1798113600000,
    "SOL": 1798113600000,

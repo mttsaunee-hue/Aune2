@@ -1,0 +1,2 @@
+inn_tid,ut_tid,instrument,strategi,retning,inngang,stop,utgang,grunn,mengde,risiko_usd,pnl_usd,r,advarsler,ai
+1797998400000,1798113600000,SOL,RSI-pullback,short,58.344,61.380925,61.380925,stop,5.762407,17.5,-17.8,-1.02,,
