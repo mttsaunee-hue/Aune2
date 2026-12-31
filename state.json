@@ -21,12 +21,25 @@
     "risiko_usd": 17.5,
     "advarsler": [],
     "ai": null
+   },
+   "BTC": {
+    "navn": "BTC",
+    "strategi": "RSI-pullback",
+    "lng": false,
+    "inngang": 49649.0,
+    "stop": 51464.517067940695,
+    "t0": 1798732800000,
+    "maks_timer": 120,
+    "mengde": 0.009639127226630762,
+    "risiko_usd": 17.5,
+    "advarsler": [],
+    "ai": null
    }
   },
   "siste_T": {
-   "BTC": 1798718400000,
-   "SOL": 1798718400000,
-   "SUI": 1798718400000
+   "BTC": 1798732800000,
+   "SOL": 1798732800000,
+   "SUI": 1798732800000
   }
  }
 }
