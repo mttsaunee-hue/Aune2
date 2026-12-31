@@ -9,19 +9,6 @@
  "rapport_dato": "2026-12-30",
  "arc2": {
   "pos": {
-   "BTC": {
-    "navn": "BTC",
-    "strategi": "RSI-pullback",
-    "lng": false,
-    "inngang": 49261.0,
-    "stop": 50908.12302021908,
-    "t0": 1798416000000,
-    "maks_timer": 120,
-    "mengde": 0.010624585890173757,
-    "risiko_usd": 17.5,
-    "advarsler": [],
-    "ai": null
-   },
    "SUI": {
     "navn": "SUI",
     "strategi": "Supertrend",
