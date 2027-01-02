@@ -34,12 +34,25 @@
     "risiko_usd": 17.5,
     "advarsler": [],
     "ai": null
+   },
+   "SOL": {
+    "navn": "SOL",
+    "strategi": "Supertrend",
+    "lng": false,
+    "inngang": 58.034,
+    "stop": 61.642812045261806,
+    "t0": 1798862400000,
+    "maks_timer": null,
+    "mengde": 4.849241185330403,
+    "risiko_usd": 17.5,
+    "advarsler": [],
+    "ai": null
    }
   },
   "siste_T": {
-   "BTC": 1798848000000,
-   "SOL": 1798848000000,
-   "SUI": 1798848000000
+   "BTC": 1798862400000,
+   "SOL": 1798862400000,
+   "SUI": 1798862400000
   }
  }
 }
